@@ -30,7 +30,7 @@ The final local review also confirmed that the missing-tool test injects
 `python3 -B scripts/verify.py infra` and `python3 -B scripts/verify.py ledger`
 both passed independently.
 
-## Integrated evidence and open gates
+## Integrated evidence and progression decision
 
 - macOS arm64: `python3 scripts/verify.py` passed on both pinned lanes
   (Neovim 0.10.0 / Rust and Cargo 1.61.0; Neovim 0.12.4 / Rust and Cargo
@@ -39,9 +39,11 @@ both passed independently.
   `python3 scripts/verify.py ledger G05` passed there, and the source files
   were byte-identical after verification. See [verification](verification.md)
   for selectors and coverage.
-- Six hosted jobs are configured. Linux and Windows minimum/current results
-  and hosted macOS results are still unobserved. No release support claim or
-  Phase 0 closure yet.
+- The owner approved moving into Phase 1 once both local macOS lanes passed.
+  Phase 0 is closed on that evidence and the independent skill review. All
+  six hosted jobs remain configured; hosted results are still unobserved.
+  This progression decision does not establish Linux or Windows compatibility
+  and does not waive release verification.
 - Installer review found that the first Neovim action pin lacked its compiled
   entry point. The workflow pins the packaged v1.6.1 release; review confirmed
   its entry point and the expected upstream archive for each OS/version pair.
@@ -64,3 +66,8 @@ Parallel writers use distinct worktrees. The orchestrator integrates shared
 contracts and lockfiles, and compares results on the candidate. Phase progression,
 release and remote operations are separate decisions: no push or release was
 requested here.
+
+Phase 1 begins with G01: specify and test lazy activation, configuration
+validation, health and repeatable teardown before adding product code. A01/A02
+then prove rendering and source-mode safety together, with stock-editor and
+available G03 compatibility checks.
