@@ -101,3 +101,10 @@ identified a Neovim 0.10.0 Windows `:helptags` error (`E151`) with the
 spaced installation path. Igneous now ships `doc/tags` with the help file.
 The G01 test first failed (`E149`) on the missing shipped index, then
 passed on both local macOS versions by opening every help topic directly.
+
+The [shipped-help run](https://github.com/danielPrice01/Igneous/actions/runs/49142323818)
+passed the Windows minimum help checks and caught a second fixture issue:
+runtime globbing selected the installed parser instead of the invalid test
+library. The fixture now passes that library's explicit path to Neovim's
+real loader, so it tests the health diagnostic independently of discovery
+order.

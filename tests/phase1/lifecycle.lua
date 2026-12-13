@@ -87,14 +87,21 @@ verify(
   "setup did not preserve the pre-existing IgneousLifecycle group"
 )
 
-local invalid_parser = vim.fn.tempname()
-vim.fn.mkdir(invalid_parser .. "/parser", "p")
-vim.fn.writefile({ "Not a parser library" }, invalid_parser .. "/parser/markdown.so")
-vim.opt.runtimepath:prepend(invalid_parser)
+local invalid_parser = vim.fn.tempname() .. (vim.fn.has("win32") == 1 and ".dll" or ".so")
+eq(0, vim.fn.writefile({ "Not a parser library" }, invalid_parser))
+local load_language = vim.treesitter.language.add
+rawset(vim.treesitter.language, "add", function(language, opts)
+  -- Exercise the real loader with a known invalid file, independently of
+  -- glob ordering and the path of the bundled runtime on this platform.
+  if language == "markdown" then
+    opts = vim.tbl_extend("force", opts or {}, { path = invalid_parser })
+  end
+  return load_language(language, opts)
+end)
 local report = read_health()
+rawset(vim.treesitter.language, "add", load_language)
+vim.fn.delete(invalid_parser)
 verify(report:find("Markdown parser (markdown) could not load", 1, true) ~= nil, report)
-vim.opt.runtimepath:remove(invalid_parser)
-vim.fn.delete(invalid_parser, "rf")
 vim.treesitter.language.register("vim", "markdown")
 health_contains("Markdown parser (markdown) loaded")
 eq("vim", vim.treesitter.language.get_lang("markdown"))
