@@ -82,3 +82,16 @@ The staged tree was exported to a clean directory with spaces in its path
 and an isolated home. `python3 -B scripts/verify.py` passed both macOS
 toolchain lanes from that export, including all Lua gates and both kinds of
 G03 fixtures. The export contained the same files and bytes after the run.
+
+An additional macOS smoke test put Igneous in an isolated native `pack/*/start`
+directory and opened a Markdown file as a startup argument. Both versions
+registered `:IgneousToggle`, rendered the list marker and left the saved file
+unchanged. A fresh run of the CI Lua provisioning script also passed
+checksum validation and the full macOS current-lane verifier.
+
+The [first hosted Phase 1 run](https://github.com/danielPrice01/Igneous/actions/runs/49141696279)
+passed five of six jobs. Windows with the minimum toolchain failed inside
+the verifier; the public job annotation only exposed the exit code. The
+verifier now annotates the failing selector and child diagnostic in CI
+without changing the local exit status. The new infrastructure test
+initially failed on the absent annotation.

@@ -1,6 +1,7 @@
 """Exercise the verification command and inject deterministic tool failures."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -58,6 +59,18 @@ class VerificationTests(unittest.TestCase):
                         self.assertEqual(main(), 1)
                 self.assertEqual(launch.call_args.args[0][0], binary)
                 self.assertIn(binary, stderr.getvalue())
+
+    def test_ci_annotation_preserves_failure_diagnostics(self):
+        main = runpy.run_path(str(VERIFY))["main"]
+        result = subprocess.CalledProcessError(1, ["nvim"], output="failed probe\n100% diagnostic")
+        output = StringIO()
+        with patch.dict(os.environ, GITHUB_ACTIONS="true"):
+            with patch.object(sys, "argv", [str(VERIFY), "editor", "A01"]):
+                with patch("subprocess.run", side_effect=result):
+                    with redirect_stderr(StringIO()), redirect_stdout(output):
+                        self.assertEqual(main(), 1)
+        self.assertIn("::error::", output.getvalue())
+        self.assertIn("failed probe%0A100%25 diagnostic", output.getvalue())
 
 
 if __name__ == "__main__":

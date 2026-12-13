@@ -19,8 +19,15 @@ EDITOR_TESTS = {
 
 
 def check(*args, cwd=ROOT, env=None, capture=False):
-    result = subprocess.run(args, cwd=cwd, env=env, check=True, timeout=120,
-                            stdout=subprocess.PIPE if capture else None, text=True)
+    ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    result = subprocess.run(
+        args, cwd=cwd, env=env, check=True, timeout=120,
+        stdout=subprocess.PIPE if capture or ci else None,
+        stderr=subprocess.STDOUT if ci and not capture else None,
+        encoding="utf-8", errors="replace",
+    )
+    if ci and not capture and result.stdout:
+        print(result.stdout, end="", flush=True)
     return result.stdout
 
 
@@ -120,6 +127,15 @@ def main():
                 run(selector, Path(tmp), args.feature)
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             print(f"{selector}: {error}", file=sys.stderr)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                output = getattr(error, "output", None) or ""
+                if isinstance(output, bytes):
+                    output = output.decode("utf-8", errors="replace")
+                if output:
+                    print(output, end="", flush=True)
+                message = f"{selector}: {error}\n{output.strip()[-1800:]}"
+                escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::error::{escaped}", flush=True)
             failed = True
     return int(failed)
 

@@ -53,6 +53,7 @@ jobs:
         run: python .github/setup_lua.py
       - run: python scripts/verify.py
         env:
+          PYTHONIOENCODING: 'utf-8'
           VERIFY_NVIM: ${{ matrix.tools.nvim }}
           VERIFY_RUST: ${{ matrix.tools.rust }}
           RUSTUP_TOOLCHAIN: ${{ matrix.tools.rust }}
