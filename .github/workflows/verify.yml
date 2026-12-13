@@ -13,8 +13,14 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
         tools:
-          - {name: minimum, nvim: '0.10.0', rust: '1.61.0'}
-          - {name: current, nvim: '0.12.4', rust: '1.100.1'}
+          - name: minimum
+            nvim: '0.10.0'
+            rust: '1.61.0'
+            windows_nvim_sha256: e32390f8ed607c9a3749c2faba68e1dd9ecc6fa9a7cae544e4dadd810766d064
+          - name: current
+            nvim: '0.12.4'
+            rust: '1.100.1'
+            windows_nvim_sha256: 9fc3572829ffd13debb6e32555da2c8cc02555568260a9fc4cf1f65bbcca319c
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -23,9 +29,25 @@ jobs:
         with:
           python-version: '3.13.9'
       - uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1.6.1
+        if: runner.os != 'Windows'
         with:
           neovim: true
           version: v${{ matrix.tools.nvim }}
+      - name: Install pinned Neovim on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          NVIM_VERSION: ${{ matrix.tools.nvim }}
+          NVIM_SHA256: ${{ matrix.tools.windows_nvim_sha256 }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
+          $url = "https://github.com/neovim/neovim/releases/download/v$env:NVIM_VERSION/nvim-win64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $env:NVIM_SHA256) {
+            throw 'Neovim archive checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          Join-Path $env:RUNNER_TEMP 'nvim-win64/bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - run: rustup toolchain install ${{ matrix.tools.rust }} --profile minimal
       - run: python scripts/verify.py
         env:
