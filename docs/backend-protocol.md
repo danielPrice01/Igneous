@@ -1,0 +1,42 @@
+# Backend wire contract: proposed v1
+
+Private child process, binary stdin/stdout pipes, stderr for logs. Each frame is **one UTF-8 JSON object followed by one LF byte**; no BOM, blank lines, batches or pretty printing. Embedded newlines in strings must be JSON-escaped. The maximum is 1,048,576 bytes per object, excluding LF, in either direction. Split a byte stream at LF before decoding (a pipe read can bisect a code point or contain several frames). Enforce the bound while accumulating. This is a JSON-RPC 2.0 profile; its framing and application version are separate from `jsonrpc`.
+
+Only the client sends requests. Every request has `jsonrpc:"2.0"`, an integer `id` (1 through 2,147,483,647, strictly increasing per connection), a string `method`, and object `params`. Notifications omit `id`. A reply echoes `id` and contains exactly one of `result` or `error`; responses may arrive out of order. Unknown extra object fields may be ignored; unknown methods may not be treated as successes.
+
+## Handshake and lifecycle
+
+Example transcript, one frame per line, alternating client and server:
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"versions":[1],"root":"/notes"}}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/refresh"]}}
+{"jsonrpc":"2.0","id":2,"method":"workspace/refresh","params":{}}
+{"jsonrpc":"2.0","id":2,"result":{"documents":12}}
+{"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}
+{"jsonrpc":"2.0","id":3,"result":null}
+```
+
+`initialize` is the first and only handshake. `versions` is a nonempty array of integer application versions; select the highest common version. `root` is an existing absolute native directory path (on Windows, for example, JSON `"C:\\Notes"`). Return supported post-handshake request methods. An unsupported version returns `-32001` with `data.supported:[1]`, then exits. Invalid root returns `-32003`, then exits. The client waits for success before sending workspace calls. Out-of-state requests get `-32002`. Further workspace methods require documented schemas before advertisement.
+
+`workspace/refresh` atomically replaces the session's in-memory snapshot after a successful scan and returns its nonnegative integer document count. Serialize scans and publication per workspace: a later refresh cannot start its scan until the preceding refresh has published, failed or been cancelled. Reconcile watcher events received during a scan before declaring the workspace up to date. Test with a changed note and a second refresh while the first scan is paused; the final snapshot must contain the change. Content diagnostics are not transport failures.
+
+`shutdown` stops acceptance of work, cancels outstanding requests, sends their terminal replies before its own reply, flushes and exits. On stdin EOF terminate without waiting for more data. On disconnect, the client fails pending requests, discards partial frames and never matches an old reply against a restarted child.
+
+Cancellation is a notification; for example:
+
+```json
+{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":2}}
+```
+
+No acknowledgement. Unknown/completed IDs are ignored. If work has already committed, return its normal reply; otherwise stop work, discard unpublished results and reply once on the original ID with `-32800`. A client deadline releases UI waiters and sends cancellation; late replies cannot update that UI. Limit outstanding work to 64 requests per connection; excess workspace calls receive `-32004` without queueing. Always allow shutdown and cancellation through.
+
+## Errors
+
+```json
+{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Expected empty params"}}
+```
+
+`error.code` is an integer, `message` human-readable, `data` optional structured details. Use `-32600` for invalid envelopes, `-32601` unknown method, `-32602` invalid parameters, `-32603` internal failure and `-32003` workspace I/O. Use `-32005` when a result cannot fit one frame. Notifications never receive replies. To avoid ambiguous correlation, duplicate/out-of-order request IDs are fatal. For an invalid envelope without a usable ID, respond with `id:null` and close; for fatal framing, invalid UTF-8/JSON, or an oversized frame, close immediately and log to stderr. An unterminated frame at EOF never executes. A client receiving invalid server output aborts the session.
+
+Conformance fixtures must cover byte-by-byte and coalesced frames, exact and excessive byte lengths, unsupported versions, out-of-order completion, cancel/finish races, duplicate IDs, shutdown with work in flight, timeouts, EOF midway through a frame, and restart with ID reuse in the new session.

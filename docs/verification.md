@@ -1,0 +1,66 @@
+# Offline verification
+
+From the repository root run `python scripts/verify.py` (or `python3 scripts/verify.py`).
+No package installation or network access is part of verification. Put Python 3.9+
+(the ledger uses `graphlib`),
+Neovim, `rustc`, Cargo and a working platform linker on `PATH` first. With rustup,
+select an **already installed** toolchain. No Cargo workspace or Neovim plugin
+is needed. Child processes have a two-minute timeout.
+
+| Selector | What runs |
+| --- | --- |
+| `all` (default) | All five selectors. Each selector is attempted even if an earlier one fails. |
+| `infra` | Verify invocation outside the repository, invalid arguments and failure handling for missing programs (injected independently of the host search path). |
+| `contracts` | Checks on the documented wire transcript, cancellation/error envelopes, proposed CLI grammar and machine-output example. No product executable is required. |
+| `nvim` | Version check and headless scratch-buffer test using the bundled Markdown Tree-sitter parser, inline virtual text, extmark inspection and namespace cleanup. Checks that source text survives. |
+| `rust` | Check both `rustc` and Cargo versions; compile, link and execute a standalone Rust 2021 fixture with warnings denied, checking success and usage exit codes. |
+| `ledger [FEATURE_ID]` | Run the ledger test suite, then validate the planning ledger, optionally for one feature (e.g. `python scripts/verify.py ledger A01`). |
+
+Exit codes: **0** passed, **1** a check failed (including a missing tool), **2**
+command syntax error. Neovim runs with no init, plugins, swap or ShaDa and
+temporary XDG homes. The Rust executable and Neovim scratch data live outside
+the source tree. `VERIFY_NVIM` and `VERIFY_RUST` optionally assert exact
+version numbers (e.g. `0.10.0`); otherwise the floor and capability tests apply.
+
+## Version decisions
+
+| Tool | Minimum probe lane | Current probe lane | Basis |
+| --- | --- | --- | --- |
+| Neovim | 0.10.0 | 0.12.4 | `virt_text_pos = "inline"` appeared in 0.10.0. Both probes require a functioning bundled `markdown` parser. |
+| Rust and Cargo | 1.61.0 | 1.100.1 | The probe returns `std::process::ExitCode` from `main`, stable in 1.61, to test the cross-platform success/usage contract. This is the foundation's toolchain baseline. Verify it against actual crates and dependencies when they land. |
+
+`.github/workflows/verify.yml` defines six jobs: the two paired lanes on each of
+`ubuntu-24.04`, `macos-15` and `windows-2025`. CI provisions exact tool releases
+and Python 3.13.9 before the offline checks; actions are referenced by commit.
+Hosted OS images receive provider updates. Bumping a lane requires matching the
+workflow and this table and rerunning the probes.
+
+## Coverage boundary
+
+These checks establish tool/API availability. They do not exercise a product
+renderer, establish screen appearance, measure editor startup, or verify the
+owner’s plugin configuration. Run attached-UI, mode/editing, stock/owner stack
+and plugin load-order tests when editor code exists. Record the actual plugin
+revisions and any missing owner inputs before claiming compatibility.
+
+When Rust crates land, wire the required workspace fmt/check/clippy/test gates
+into the same entry point with offline dependencies. When production Lua lands,
+add the pinned StyLua, Luacheck, LuaLS and editor suites. No placeholder workspace
+or development dependency is needed for the Phase 0 probes.
+
+## Local evidence (2026-12-12–13)
+
+On macOS 26.6.2 arm64 with Python 3.14.7:
+
+* Red: `python3 tests/test_verify.py` ran three tests with five failed assertions
+  before `scripts/verify.py` existed; each invocation reported the absent runner.
+* Green: `python3 scripts/verify.py infra` ran three tests successfully.
+* `python3 scripts/verify.py` passed with both exact toolchain pairs above
+  (three infrastructure tests, three contract tests, both API probes and six
+  ledger tests covering 70 feature IDs). Provisioning ran separately.
+* `python3 scripts/verify.py ledger G05` passed separately. The independent
+  reviewer also ran `python3 -B scripts/verify.py infra` and
+  `python3 -B scripts/verify.py ledger` successfully.
+* `actionlint .github/workflows/verify.yml` (1.7.7) passed static validation.
+
+Linux and Windows results require actual runs; defining a CI job is not a pass.
