@@ -40,10 +40,13 @@ both passed independently.
   were byte-identical after verification. See [verification](verification.md)
   for selectors and coverage.
 - The owner approved moving into Phase 1 once both local macOS lanes passed.
-  Phase 0 is closed on that evidence and the independent skill review. All
-  six hosted jobs remain configured; hosted results are still unobserved.
-  This progression decision does not establish Linux or Windows compatibility
-  and does not waive release verification.
+  Phase 0 closed on that evidence and the independent skill review.
+- The [first hosted run](https://github.com/danielPrice01/Igneous/actions/runs/49136984974)
+  passed four jobs; Windows failed before verification because the Neovim
+  action required `unzip`. Commit `4f1de9c` uses PowerShell extraction and
+  checks the Windows archive hash. All six jobs passed in the
+  [replacement run](https://github.com/danielPrice01/Igneous/actions/runs/49137201727).
+  These results apply to the Phase 0 probes.
 - Installer review found that the first Neovim action pin lacked its compiled
   entry point. The workflow pins the packaged v1.6.1 release; review confirmed
   its entry point and the expected upstream archive for each OS/version pair.

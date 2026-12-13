@@ -4,8 +4,8 @@ Baseline: `3a90f65`, before integration of parallel Phase 0 work. Requirements r
 
 | ID | Priority | Phase | Accountable agent | Dependencies | Acceptance and planned coverage | Actual status / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| A01 | E | 1 | Renderer | G01 | Render headings, emphasis, strike, lists, quotes, rules, links and fenced code. Compare visible cells and original bytes on nested, incomplete and plain text. | Open |
-| A02 | E | 1 | Editor Lifecycle | A01 | Normal-only rendering; all Visual variants, Insert and other modes show source. Toggle buffers across splits and rapid transitions; compare undo, marks, registers, macros, motions and foreign extmarks after teardown. | Open |
+| A01 | E | 1 | Renderer | G01 | Render headings, emphasis, strike, lists, quotes, rules, links and fenced code. Compare visible cells and original bytes on nested, incomplete and plain text. | Implemented; [local evidence and size fallback](phase-1.md) |
+| A02 | E | 1 | Editor Lifecycle | A01 | Normal-only rendering; all Visual variants, Insert and other modes show source. Toggle buffers across splits and rapid transitions; compare undo, marks, registers, macros, motions and foreign extmarks after teardown. | Implemented; [local headless and screen-cell evidence](phase-1.md) |
 | A03 | H | 5 | Renderer | A02 | Show inline/block math and readable fallback; missing renderer and malformed expressions preserve source and editing. | Open |
 | A04 | H | 5 | Renderer | A02 | Align tables visually; test escaped pipes, Unicode widths, ragged cells and edit-mode byte equality. | Open |
 | A05 | H | 5 | Renderer | A02 | Preserve Tree-sitter fenced-language highlights; test installed/missing parser, malformed fence and teardown with existing highlights. | Open |
@@ -68,9 +68,9 @@ Baseline: `3a90f65`, before integration of parallel Phase 0 work. Requirements r
 | F05 | M | 6 | Media | F02, B01 | Capability-detect terminal attachment preview, retain text fallback; test direct/tmux, missing graphics, unsupported media and settings unchanged. | Open |
 | F06 | M | 6 | Terminal | F02, B02 | Show Markdown preview with supported math/code/tables and fallback; test malformed input, narrow display and shared metadata semantics. | Open |
 | F07 | M | 6 | Graph Export | C01 | Export stable graph JSON without editing sources; validate empty/cyclic fixtures and explicit output failure, check image output if supported. | Open |
-| G01 | E | 1 | Editor Lifecycle | P0 | Lazy Markdown/command activation, config validation, health and help; repeat setup/teardown, verify no unnecessary startup job or leaked options/mappings/resources. | Open |
+| G01 | E | 1 | Editor Lifecycle | P0 | Lazy Markdown/command activation, config validation, health and help; repeat setup/teardown, verify no unnecessary startup job or leaked options/mappings/resources. | Implemented; [local lifecycle, health and help evidence](phase-1.md) |
 | G02 | E | 4 | Picker | D01, D02, D03, C06, C09 | Documents/grep/labels/backlinks/related via optional Telescope and native fallback; compare selections, load orders and existing pickers. | Open |
-| G03 | E | 0–6 | Compatibility | P0 | Record versions and behavioral assertions for every §6 plugin, stock and representative combinations, headless plus attached UI. See staged matrix in plan. | [Stock API probes and test plan](compatibility.md); open: owner lockfile/config and exact FloatingWindow/home identities unavailable |
+| G03 | E | 0–6 | Compatibility | P0 | Record versions and behavioral assertions for every §6 plugin, stock and representative combinations, headless plus attached UI. See staged matrix in plan. | [Stock and synthetic coexistence verified locally](compatibility.md); owner lockfile/config and exact FloatingWindow/home identities unavailable |
 | G04 | H | 2–6 | Automation CLI | F01 | Exercise real agent JSON workflows from initial validation/tag/metadata/index operations through related and duplicate detection; stable errors, explicit writes only. | Open: later slices require C09 and E05 |
 | G05 | H | 0–6 | Skill Steward | P0 | Reconcile portable skill and examples with actual schemas, definitions and recursive help; test isolated examples, all flags/aliases/defaults and side effects at each phase gate. | [Phase 0 update and review](phase-0.md); future phase gates and research workflow open |
 | G06 | H | 4 | Configuration | B01, G01 | Apply same workspace/precedence semantics across editor, CLI and TUI; test conflicting layers, unknown keys and invalid values without mutating user config. | Open |
@@ -86,7 +86,7 @@ For each accepted slice append ID, changed paths, candidate revision, baseline/r
 | Phase | Integrated candidate and suite | Skill update and independent verification | Closure |
 | --- | --- | --- | --- |
 | 0 | [Both macOS lanes passed; owner approved progression](phase-0.md#integrated-evidence-and-progression-decision) | Verified by Independent Phase 0 reviewer: [review](phase-0.md#independent-phase-0-skill-and-candidate-review) | Closed |
-| 1 | Pending safe rendering and basic coexistence | Pending on integrated editor | Open |
+| 1 | [Integrated editor and local evidence](phase-1.md); hosted matrix pending | Verified by Independent Phase 1 skill reviewer: [review](phase-1.md#independent-skill-exercise) | Open |
 | 2 | Pending workspace, protocol and initial executable fixtures | Pending CLI inventory drift test and examples | Open |
 | 3 | Pending graph, TUI and handoff checks; terminal/tmux capabilities unverified | Pending interactive syntax and examples | Open |
 | 4 | Pending search and picker parity | Pending complete search/config inventory | Open |

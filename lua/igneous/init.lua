@@ -1,0 +1,182 @@
+local api = vim.api
+local M = {}
+
+local defaults = { enabled = true, filetypes = { "markdown" } }
+local command = "IgneousToggle"
+local command_description = "Toggle Igneous rendering in the current Markdown buffer"
+local config, autocmds, presentation, last_error, registered_command
+local attached = {}
+
+local function validate(opts)
+  if opts ~= nil and type(opts) ~= "table" then
+    error("igneous.setup: expected an options table", 3)
+  end
+  for key in pairs(opts or {}) do
+    if type(key) ~= "string" then
+      error("igneous.setup: option names must be strings", 3)
+    end
+  end
+
+  local options = vim.tbl_extend("force", vim.deepcopy(defaults), vim.deepcopy(opts or {}))
+  if type(options.enabled) ~= "boolean" then
+    error("igneous.setup: enabled must be a boolean", 3)
+  end
+  if not vim.islist(options.filetypes) then
+    error("igneous.setup: filetypes must be a list of nonempty strings", 3)
+  end
+  for _, filetype in ipairs(options.filetypes) do
+    if type(filetype) ~= "string" or filetype == "" then
+      error("igneous.setup: filetypes must be a list of nonempty strings", 3)
+    end
+  end
+  return options
+end
+
+local function eligible(buf)
+  return config.enabled
+    and api.nvim_buf_is_loaded(buf)
+    and vim.bo[buf].buftype == ""
+    and vim.tbl_contains(config.filetypes, vim.bo[buf].filetype)
+end
+
+local function detach(buf)
+  if attached[buf] then
+    attached[buf] = nil
+    local ok, err = pcall(presentation.detach, buf)
+    if not ok then
+      last_error = tostring(err)
+    end
+  end
+end
+
+local function reconcile(buf)
+  if not eligible(buf) then
+    detach(buf)
+  elseif not attached[buf] then
+    local ok, err = pcall(function()
+      presentation = presentation or require("igneous.presentation")
+      presentation.attach(buf)
+    end)
+    if ok then
+      attached[buf] = true
+    else
+      if presentation then
+        pcall(presentation.detach, buf)
+      end
+      last_error = tostring(err)
+    end
+  end
+end
+
+local function toggle()
+  local buf = api.nvim_get_current_buf()
+  reconcile(buf)
+  if not attached[buf] then
+    local reason = eligible(buf) and "rendering is unavailable; see :checkhealth igneous"
+      or "rendering is disabled for the current buffer"
+    vim.notify("Igneous: " .. reason, vim.log.levels.WARN)
+    return
+  end
+
+  local ok, err = pcall(presentation.toggle, buf)
+  if not ok then
+    detach(buf)
+    last_error = tostring(err)
+    vim.notify("Igneous: rendering could not be toggled; see :checkhealth igneous", vim.log.levels.WARN)
+  end
+end
+
+--- Apply editor configuration, using defaults for omitted options.
+---@param opts? { enabled?: boolean, filetypes?: string[] }
+function M.setup(opts)
+  local options = validate(opts)
+  if vim.fn.has("nvim-0.10") ~= 1 then
+    error("igneous.setup: Neovim 0.10 or newer is required", 2)
+  end
+
+  if not config then
+    if api.nvim_get_commands({})[command] then
+      error("igneous.setup: :" .. command .. " is already defined", 2)
+    end
+    api.nvim_create_user_command(command, toggle, { desc = command_description, force = false })
+    registered_command = api.nvim_get_commands({})[command]
+    autocmds = {
+      api.nvim_create_autocmd({ "FileType", "BufEnter", "BufWinEnter" }, {
+        desc = "Check Igneous buffer eligibility",
+        callback = function(event)
+          reconcile(event.buf)
+        end,
+      }),
+      api.nvim_create_autocmd("OptionSet", {
+        desc = "Check Igneous buffer eligibility after buftype changes",
+        pattern = "buftype",
+        callback = function()
+          reconcile(api.nvim_get_current_buf())
+        end,
+      }),
+      -- BufWipeout also fires on rename, which must preserve presentation state.
+      api.nvim_create_autocmd("BufUnload", {
+        desc = "Detach Igneous presentation on buffer unload",
+        callback = function(event)
+          detach(event.buf)
+        end,
+      }),
+    }
+  end
+
+  config, last_error = options, nil
+  for buf in pairs(attached) do
+    reconcile(buf)
+  end
+  for _, win in ipairs(api.nvim_list_wins()) do
+    reconcile(api.nvim_win_get_buf(win))
+  end
+end
+
+--- Release Igneous lifecycle and presentation resources.
+function M.teardown()
+  if not config then
+    return
+  end
+
+  for _, id in ipairs(autocmds) do
+    pcall(api.nvim_del_autocmd, id)
+  end
+  local registered = api.nvim_get_commands({})[command]
+  if
+    registered
+    and registered.callback == registered_command.callback
+    and registered.definition == registered_command.definition
+    and registered.script_id == registered_command.script_id
+  then
+    api.nvim_del_user_command(command)
+  end
+  config, autocmds, last_error, registered_command = nil, nil, nil, nil
+  for buf in pairs(attached) do
+    detach(buf)
+  end
+  if presentation then
+    local ok, err = pcall(presentation.teardown)
+    presentation = nil
+    if not ok then
+      last_error = tostring(err)
+    end
+  end
+end
+
+-- Called by the runtime plugin after explicit user configuration, if any.
+function M._bootstrap()
+  if not config and vim.fn.has("nvim-0.10") == 1 then
+    local ok, err = pcall(M.setup)
+    if not ok then
+      last_error = tostring(err)
+    end
+  end
+end
+
+-- Read by :checkhealth without activating presentation.
+function M._status()
+  return config ~= nil, config and config.enabled, last_error
+end
+
+return M

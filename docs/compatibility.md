@@ -33,6 +33,43 @@ For each row run a baseline with the project disabled and repeat with it enabled
 
 Phase 1 exercises startup, teardown and rendering with two windows showing one buffer. Switch among Normal, Insert and all Visual modes; check source bytes, undo history, registers, mappings, foreign extmarks and local conceal options against the baseline. Check jumps and displayed columns with an attached UI. Repeat feature-dependent rows when their index, picker or scratch-view APIs land. A successful startup alone does not pass a row.
 
+## Phase 1 basic regression fixtures
+
+[`tests/phase1/compatibility.lua`](../tests/phase1/compatibility.lua) runs each
+configuration in a fresh Neovim process with a temporary Markdown file and stock
+`habamax`. It compares stock and synthetic configurations with Igneous disabled
+and enabled, including setup before and after the synthetic fixture.
+
+| Configuration | Acceptance checks |
+|---|---|
+| Stock | The same Markdown buffer is shown in two splits. Normal, Insert and all three Visual modes preserve source, changedtick, undo history, registers and the user mark. Mark jump, native search, macro, undo and redo keep their behavior. The fixture on disk stays unchanged. |
+| Synthetic coexistence | The same checks run with a buffer-local jump mapping, a statusline, a closed manual fold, a foreign virtual-text extmark and a conceal extmark. Both load orders preserve that state and leave the two distinct window-local conceal settings intact after teardown. |
+| RPC-attached UI | The screen grid shows a rendered list marker and readable item text in both splits in Normal mode, including on return from Insert and all three Visual modes. Those modes and teardown show the baseline source. Foreign virtual text stays visible, a Markdown scratch float displays its source, and the grid cell corresponding to a native search target still displays that target. |
+
+Run directly from the repository root with the Neovim version under test:
+
+```sh
+nvim --headless -u NONE -i NONE -n --noplugin -l tests/phase1/compatibility.lua
+nvim --headless -u NONE -i NONE -n --noplugin -l tests/phase1/compatibility.lua ui
+```
+
+The `ui` invocation attaches a 100×24 RPC UI to each child Neovim; it requires
+neither a terminal UI nor a graphical display. Append `baseline` to either
+invocation to run only the two project-disabled control sessions. On the Phase 0
+base (`297bb5e`), the control sessions pass; without `baseline`, the expected
+failure is `module 'igneous' not found` when the first enabled session attempts
+setup.
+
+Both commands passed on macOS arm64 with Neovim 0.10.0 and 0.12.4 in a temporary
+assembly of the Phase 1 lifecycle, renderer and presentation modules.
+
+The synthetic configuration models shared editor state via public Neovim APIs.
+The suite does not load an owner plugin or the owner's configuration. The plugin
+rows above still need pinned fixtures and actual observations, including the
+`FloatingWindow` and `home` identities. Attached grid checks cover displayed text
+and columns; they do not establish terminal appearance or plugin-specific UI
+coexistence.
+
 ## Terminal runs
 
 For F02–F05, record the terminal application/version, OS, viewport, direct vs tmux session, tmux version and graphics capability observed. Run keyboard navigation, resize to a narrow viewport and back, open a note with spaces in its path, then exit normally and interrupt. Confirm focus, cursor visibility, input echo and screen restoration. Repeat directly and in an isolated tmux server with a clean configuration. For attachment previews, test both an explicitly supported graphics terminal and absent/blocked graphics; the text fallback must remain usable. Never change the user's tmux or terminal settings. Capture visual results in an attached terminal; use headless checks for model state only.

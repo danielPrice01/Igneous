@@ -5,8 +5,9 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,15 +25,28 @@ class VerificationTests(unittest.TestCase):
     def test_help_lists_selectors(self):
         result = run("--help")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for selector in ("all", "infra", "nvim", "rust", "ledger", "contracts"):
+        for selector in ("all", "infra", "nvim", "rust", "ledger", "contracts", "editor", "lua"):
             self.assertIn(selector, result.stdout)
 
     def test_invalid_selector_or_misplaced_feature_fails(self):
-        for args in (("unknown",), ("infra", "A01")):
+        for args in (("unknown",), ("infra", "A01"), ("editor", "B01")):
             with self.subTest(args=args):
                 result = run(*args)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("usage:", result.stderr)
+
+    def test_editor_feature_runs_only_its_own_headless_test(self):
+        module = runpy.run_path(str(VERIFY))
+        run_selector = module["run"]
+        check = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(run_selector.__globals__, check=check):
+                run_selector("editor", Path(directory), "A01")
+        args = check.call_args.args
+        self.assertEqual(args[0], "nvim")
+        self.assertIn("--headless", args)
+        self.assertEqual(args[-1], ROOT / "tests/phase1/render.lua")
+        self.assertEqual(check.call_count, 1)
 
     def test_missing_tool_fails_cleanly(self):
         main = runpy.run_path(str(VERIFY))["main"]

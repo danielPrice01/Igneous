@@ -1,4 +1,4 @@
-"""Offline Phase 0 verification; run with --help for selectors."""
+"""Offline verification; run with --help for selectors."""
 import argparse
 import os
 from pathlib import Path
@@ -9,7 +9,13 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("infra", "contracts", "nvim", "rust", "ledger")
+CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor")
+EDITOR_TESTS = {
+    "G01": "lifecycle.lua",
+    "A01": "render.lua",
+    "A02": "presentation.lua",
+    "G03": "compatibility.lua",
+}
 
 
 def check(*args, cwd=ROOT, env=None, capture=False):
@@ -30,6 +36,39 @@ def version(binary, pattern, minimum, expected):
                          f"expected {expected or 'at least ' + '.'.join(map(str, minimum))}")
 
 
+def nvim_environment(directory):
+    env = os.environ.copy()
+    for name in ("VIM", "VIMRUNTIME", "VIMINIT", "EXINIT", "LUA_PATH", "LUA_CPATH",
+                 "NVIM", "NVIM_APPNAME"):
+        env.pop(name, None)
+    for name in ("CONFIG", "DATA", "STATE", "CACHE"):
+        env[f"XDG_{name}_HOME"] = str(directory / name)
+    for name in ("CONFIG", "DATA"):
+        env[f"XDG_{name}_DIRS"] = str(directory / f"system-{name}")
+    return env
+
+
+def headless(test, directory, *arguments):
+    check("nvim", "--headless", "-u", "NONE", "-i", "NONE", "-n", "--noplugin",
+          "-l", test, *arguments, cwd=directory, env=nvim_environment(directory))
+
+
+def check_lua(directory):
+    paths = ("lua", "plugin", "tests/probes/nvim.lua", "tests/phase1")
+    runtime = Path(os.environ.get("IGNEOUS_NVIM_RUNTIME", ""))
+    if not runtime.is_absolute() or not (runtime / "lua/vim/_meta/api.lua").is_file():
+        raise ValueError("set IGNEOUS_NVIM_RUNTIME to the Neovim 0.10.0 runtime directory")
+
+    version("stylua", r"stylua (\d+\.\d+\.\d+)", (2, 3, 1), "2.3.1")
+    check("stylua", "--config-path", ".stylua.toml", "--check", "--verify", *paths)
+    version("luacheck", r"Luacheck: (\d+\.\d+\.\d+)", (1, 2, 0), "1.2.0")
+    check("luacheck", "--config", ".luacheckrc", "--no-default-config", "--no-cache", *paths)
+    version("lua-language-server", r"(\d+\.\d+\.\d+)", (3, 15, 0), "3.15.0")
+    check("lua-language-server", f"--check={ROOT}", f"--configpath={ROOT / '.luarc.json'}",
+          f"--logpath={directory / 'logs'}", f"--metapath={directory / 'meta'}",
+          "--checklevel=Warning")
+
+
 def run(selector, directory, feature):
     if selector == "infra":
         check(sys.executable, "-I", ROOT / "tests/test_verify.py")
@@ -38,17 +77,19 @@ def run(selector, directory, feature):
     elif selector == "ledger":
         check(sys.executable, "-B", ROOT / "tests/test_ledger.py")
         check(sys.executable, "-B", ROOT / "tests/check_ledger.py", *([feature] if feature else []))
+    elif selector == "editor":
+        tests = [EDITOR_TESTS[feature]] if feature else list(EDITOR_TESTS.values())
+        for test in tests:
+            with tempfile.TemporaryDirectory(prefix="editor ", dir=directory) as fixture:
+                path = ROOT / "tests/phase1" / test
+                headless(path, Path(fixture))
+                if test == EDITOR_TESTS["G03"]:
+                    headless(path, Path(fixture), "ui")
+    elif selector == "lua":
+        check_lua(directory)
     elif selector == "nvim":
         version("nvim", r"NVIM v(\d+\.\d+\.\d+).*", (0, 10, 0), os.getenv("VERIFY_NVIM"))
-        env = os.environ.copy()
-        for name in ("VIM", "VIMRUNTIME", "VIMINIT", "EXINIT", "LUA_PATH", "LUA_CPATH"):
-            env.pop(name, None)
-        for name in ("CONFIG", "DATA", "STATE", "CACHE"):
-            env[f"XDG_{name}_HOME"] = str(directory / name)
-        for name in ("CONFIG", "DATA"):
-            env[f"XDG_{name}_DIRS"] = str(directory / f"system-{name}")
-        check("nvim", "--headless", "-u", "NONE", "-i", "NONE", "-n", "--noplugin",
-              "-l", ROOT / "tests/probes/nvim.lua", cwd=directory, env=env)
+        headless(ROOT / "tests/probes/nvim.lua", directory)
     else:
         for binary in ("rustc", "cargo"):
             version(binary, rf"{binary} (\d+\.\d+\.\d+).*", (1, 61, 0), os.getenv("VERIFY_RUST"))
@@ -64,10 +105,13 @@ def run(selector, directory, feature):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("selector", nargs="?", choices=("all", *CHECKS), default="all")
-    parser.add_argument("feature", nargs="?", help="optional feature ID for the ledger selector")
+    parser.add_argument("feature", nargs="?", help="optional feature ID for editor or ledger")
     args = parser.parse_args()
-    if args.feature and args.selector != "ledger":
-        parser.error("feature ID is only valid with ledger")
+    if args.feature:
+        if args.selector not in {"editor", "ledger"}:
+            parser.error("feature ID is only valid with editor or ledger")
+        if args.selector == "editor" and args.feature not in EDITOR_TESTS:
+            parser.error(f"no editor test for {args.feature}")
     failed = False
     for selector in CHECKS if args.selector == "all" else (args.selector,):
         print(f"checking {selector}", flush=True)

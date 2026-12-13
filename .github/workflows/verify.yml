@@ -4,7 +4,7 @@ permissions:
   contents: read
 
 jobs:
-  phase0:
+  verify:
     name: ${{ matrix.os }} / ${{ matrix.tools.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -49,6 +49,8 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
           Join-Path $env:RUNNER_TEMP 'nvim-win64/bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - run: rustup toolchain install ${{ matrix.tools.rust }} --profile minimal
+      - name: Provision pinned Lua tools
+        run: python .github/setup_lua.py
       - run: python scripts/verify.py
         env:
           VERIFY_NVIM: ${{ matrix.tools.nvim }}
