@@ -7,9 +7,8 @@ Igneous requires Neovim 0.10 or newer. Place it on 'runtimepath' with your
 plugin manager or as a native package. It uses the `markdown` and
 `markdown_inline` Tree-sitter parsers.
 
-If you add Igneous directly to 'runtimepath', generate the help index with
-`:helptags /path/to/igneous/doc`, substituting your installation path and
-escaping spaces with backslashes. Then `:help igneous.txt` opens this file.
+The help index is included. Use `:help igneous.txt` after installing Igneous
+or adding it directly to 'runtimepath'.
 
 The runtime plugin registers a command and autocommands. By default,
 presentation loads when an eligible buffer is encountered. Eligibility

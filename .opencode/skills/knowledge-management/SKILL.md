@@ -17,13 +17,13 @@ Use Neovim 0.10 or newer. Load Igneous on `runtimepath` through your plugin mana
 
 Open a Markdown note normally. By default, Igneous renders in Normal mode and shows source in Insert, all Visual modes and other modes. It decorates the display without changing the Markdown text or writing the file. The default applies to ordinary buffers (empty `buftype`) with `filetype=markdown`. Igneous installs no default mappings.
 
-Buffers above 2,000 lines or 64 KiB of buffer text stay in source view. If your installer does not create help tags, run `:helptags /path/to/Igneous/doc` once, using your installation path and escaping spaces with backslashes.
+Buffers above 2,000 lines or 64 KiB of buffer text stay in source view.
 
 | Neovim command | Use |
 | --- | --- |
 | `:IgneousToggle` | Toggle rendering for the current eligible buffer, including any other split displaying it. Run it again to restore rendering. The setting lasts until the buffer detaches, such as when it unloads. Takes no arguments and does not write the note. |
 | `:checkhealth igneous` | Check the Neovim version requirement, whether the parsers can load, lifecycle status and the latest reported Igneous error, if any. Does not start rendering. |
-| `:help igneous-setup`, `:help igneous-commands`, `:help :IgneousToggle`, `:help igneous-teardown` | Open the installed Neovim help for setup, commands, the toggle and teardown. These topics require the plugin's help tags. |
+| `:help igneous-setup`, `:help igneous-commands`, `:help :IgneousToggle`, `:help igneous-teardown` | Open the included Neovim help for setup, commands, the toggle and teardown. |
 
 Setup is optional. This Lua configuration explicitly applies the defaults:
 

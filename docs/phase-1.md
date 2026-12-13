@@ -73,8 +73,8 @@ the existing note and source excerpt byte-for-byte. In clean Neovim 0.10.0
 and 0.12.4 sessions, they exercised the documented `:helptags`, help, health,
 toggle in two splits, optional setup and teardown without changing saved
 notes. Both editor suites passed independently. The skill now gives the
-help-tag generation command and describes parser loading and large-buffer
-fallback explicitly.
+included help topics and describes parser loading and large-buffer fallback
+explicitly.
 
 ## Integrated verification
 
@@ -95,3 +95,9 @@ the verifier; the public job annotation only exposed the exit code. The
 verifier now annotates the failing selector and child diagnostic in CI
 without changing the local exit status. The new infrastructure test
 initially failed on the absent annotation.
+
+The [diagnostic run](https://github.com/danielPrice01/Igneous/actions/runs/49142054320)
+identified a Neovim 0.10.0 Windows `:helptags` error (`E151`) with the
+spaced installation path. Igneous now ships `doc/tags` with the help file.
+The G01 test first failed (`E149`) on the missing shipped index, then
+passed on both local macOS versions by opening every help topic directly.

@@ -25,6 +25,10 @@ temporary XDG homes. The Rust executable and Neovim scratch data live outside
 the source tree. `VERIFY_NVIM` and `VERIFY_RUST` optionally assert exact
 version numbers (e.g. `0.10.0`); otherwise the floor and capability tests apply.
 
+When adding or renaming a Vim help topic, regenerate `doc/tags` from the
+repository root with `nvim --headless -u NONE -i NONE -n -c 'helptags doc' -c 'qa'`.
+The G01 suite checks the shipped topics without generating tags at runtime.
+
 ## Version decisions
 
 | Tool | Minimum probe lane | Current probe lane | Basis |

@@ -8,8 +8,7 @@ Put the repository on Neovim's `runtimepath` using your plugin manager or
 a native package. Rendering activates for ordinary Markdown buffers and
 shows source outside Normal mode. Use `:IgneousToggle` for the current
 buffer, `:checkhealth igneous` for diagnostics, and `:help igneous-setup`
-for optional configuration. If your installer does not generate help tags,
-run `:helptags /path/to/Igneous/doc` once.
+for optional configuration.
 
 Run `python3 scripts/verify.py` (`python scripts/verify.py` on Windows) for
 the offline checks. See [verification](docs/verification.md) for the required

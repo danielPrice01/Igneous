@@ -273,22 +273,12 @@ package.loaded["igneous.presentation"] = presentation
 
 local help = api.nvim_get_runtime_file("doc/igneous.txt", false)[1]
 assert(help, "missing Igneous help")
-local temporary = vim.fn.tempname() .. " Igneous help"
-vim.fn.mkdir(temporary .. "/doc", "p")
-local help_lines = vim.fn.readfile(help)
-vim.fn.writefile(help_lines, temporary .. "/doc/igneous.txt")
-verify(
-  table.concat(help_lines, "\n"):find(":helptags /path/to/igneous/doc", 1, true) ~= nil,
-  "bare runtimepath installation does not explain how to generate help tags"
-)
-vim.cmd("helptags " .. vim.fn.fnameescape(temporary .. "/doc"))
-vim.opt.runtimepath:prepend(temporary)
-vim.cmd.help("igneous.txt")
-eq("help", vim.bo.filetype)
-vim.cmd.help("IgneousToggle")
-eq("help", vim.bo.filetype)
-vim.fn.delete(temporary, "rf")
-vim.cmd.bwipeout()
+for _, topic in ipairs({ "igneous.txt", "igneous-setup", "igneous-commands", ":IgneousToggle", "igneous-teardown" }) do
+  vim.cmd.help(topic)
+  eq("help", vim.bo.filetype)
+  eq(vim.fs.normalize(help), vim.fs.normalize(api.nvim_buf_get_name(0)))
+  vim.cmd.bwipeout()
+end
 
 local group_exists, events = pcall(api.nvim_get_autocmds, { group = lifecycle_group })
 verify(
