@@ -116,10 +116,10 @@ independent skill review passed for that revision.
 
 ## Owner-stack follow-up
 
-Phase 1 remains open. The owner flagged the compatibility gap, and the local
-lockfile identified the exact installed plugins, including `FloatingWindow`
-and `home`. The follow-up compares those pinned revisions in isolated
-Neovim processes. It also checks foreign decorations on the same cells,
+The owner flagged the compatibility gap, and the local lockfile identified
+the exact installed plugins, including `FloatingWindow` and `home`. The
+follow-up compares those pinned revisions in isolated Neovim processes.
+It also checks foreign decorations on the same cells,
 parser identity when a different Tree-sitter language is active, diagnostics
 for render failures, and byte preservation through native reload.
 
@@ -147,3 +147,8 @@ help and empty CLI inventory. The reviewer reran A01 and the G03 attached-UI
 fixture on both versions and confirmed parser ownership and preservation of
 same-cell foreign decorations. The complete verifier passed locally on both
 macOS toolchain lanes.
+
+[Hosted verification](https://github.com/danielPrice01/Igneous/actions/runs/49343446823)
+passed all six jobs on `960fd93`, including the pinned owner gate on macOS
+current. Phase 1 is closed. G03 remains in progress for features that depend
+on later phases; the tested scope is recorded in [compatibility](compatibility.md).

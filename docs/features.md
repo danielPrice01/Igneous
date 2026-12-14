@@ -86,7 +86,7 @@ For each accepted slice append ID, changed paths, candidate revision, baseline/r
 | Phase | Integrated candidate and suite | Skill update and independent verification | Closure |
 | --- | --- | --- | --- |
 | 0 | [Both macOS lanes passed; owner approved progression](phase-0.md#integrated-evidence-and-progression-decision) | Verified by Independent Phase 0 reviewer: [review](phase-0.md#independent-phase-0-skill-and-candidate-review) | Closed |
-| 1 | [Follow-up regressions and pinned owner fixtures pass locally](phase-1.md#owner-stack-follow-up); hosted candidate pending | Verified by Independent Phase 1 reviewer: [review](phase-1.md#owner-stack-follow-up) | Open |
+| 1 | [All six hosted jobs and the pinned owner gate passed](phase-1.md#owner-stack-follow-up) | Verified by Independent Phase 1 reviewer: [review](phase-1.md#owner-stack-follow-up) | Closed |
 | 2 | Pending workspace, protocol and initial executable fixtures | Pending CLI inventory drift test and examples | Open |
 | 3 | Pending graph, TUI and handoff checks; terminal/tmux capabilities unverified | Pending interactive syntax and examples | Open |
 | 4 | Pending search and picker parity | Pending complete search/config inventory | Open |
