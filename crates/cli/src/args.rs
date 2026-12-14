@@ -1,0 +1,222 @@
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Doctor,
+    Refresh,
+    List,
+    Tags,
+    Inspect,
+    Validate,
+}
+
+const COMMANDS: &[(Command, &str, &str, &str)] = &[
+    (
+        Command::Doctor,
+        "doctor",
+        "",
+        "Check the selected workspace",
+    ),
+    (
+        Command::Refresh,
+        "refresh",
+        "",
+        "Scan the workspace and count documents",
+    ),
+    (
+        Command::List,
+        "list",
+        " [FILTER ...]",
+        "List documents in path order",
+    ),
+    (Command::Tags, "tags", "", "List distinct labels"),
+    (
+        Command::Inspect,
+        "inspect",
+        " PATH",
+        "Inspect a note's metadata and diagnostics",
+    ),
+    (
+        Command::Validate,
+        "validate",
+        " [PATH]",
+        "Validate one note or the workspace",
+    ),
+];
+
+const GLOBAL: &str = "Global options (before COMMAND):\n  --workspace DIR  Select an existing root (default: nearest vault or current directory)\n  --json           Emit one JSON v1 response (default: human output)\n";
+const FILTERS: &str = "Filters (repeatable, default: none):\n  --tag-all TAG    Require every supplied label\n  --tag-any TAG    Require at least one supplied label\n  --exclude-tag TAG  Reject documents with any supplied label\n";
+
+pub enum Action {
+    Help(Option<Command>),
+    Version,
+    Workspace {
+        root: Option<PathBuf>,
+        command: Command,
+        options: Options,
+    },
+}
+
+#[derive(Default)]
+pub struct Options {
+    pub path: Option<String>,
+    pub all: Vec<String>,
+    pub any: Vec<String>,
+    pub exclude: Vec<String>,
+}
+
+pub fn help(command: Option<Command>) -> String {
+    match command {
+        None => {
+            let mut text = format!(
+                "Usage: igneous [--workspace DIR] [--json] COMMAND\n       igneous --help\n       igneous --version\n\n{GLOBAL}\nCommands:\n"
+            );
+            for (_, name, _, description) in COMMANDS {
+                text.push_str(&format!("  {name:<9} {description}\n"));
+            }
+            text.push_str("\nUse igneous COMMAND --help for command options.\n");
+            text
+        }
+        Some(command) => {
+            let (_, name, arguments, description) = COMMANDS
+                .iter()
+                .find(|(entry, ..)| *entry == command)
+                .expect("all commands have help");
+            let mut text = format!(
+                "{description}\n\nUsage: igneous [--workspace DIR] [--json] {name}{arguments}\n       igneous {name} --help\n\n{GLOBAL}"
+            );
+            if matches!(command, Command::List) {
+                text.push('\n');
+                text.push_str(FILTERS);
+            }
+            if matches!(command, Command::Inspect | Command::Validate) {
+                text.push_str("\nPATH is a workspace-relative note identifier. Use -- before a PATH starting with -.\n");
+                if matches!(command, Command::Validate) {
+                    text.push_str("Without PATH, validate all indexed notes.\n");
+                }
+            }
+            text
+        }
+    }
+}
+
+pub fn parse(
+    mut argv: impl Iterator<Item = OsString>,
+    machine: &mut bool,
+) -> Result<Action, String> {
+    let mut root = None;
+    let command = loop {
+        let argument = argv.next().ok_or("expected a command; use --help")?;
+        match argument.to_str() {
+            Some("--workspace") if root.is_none() => {
+                let path = argv
+                    .next()
+                    .filter(|path| {
+                        !path.is_empty()
+                            && !matches!(
+                                path.to_str(),
+                                Some("--workspace" | "--json" | "--help" | "--version")
+                            )
+                    })
+                    .ok_or("--workspace requires DIR")?;
+                root = Some(PathBuf::from(path));
+            }
+            Some("--json") if !*machine => *machine = true,
+            Some("--help" | "--version") => {
+                if *machine || root.is_some() || argv.next().is_some() {
+                    return Err("use --help or --version by itself".into());
+                }
+                return Ok(if argument == "--help" {
+                    Action::Help(None)
+                } else {
+                    Action::Version
+                });
+            }
+            Some(name) => {
+                break COMMANDS
+                    .iter()
+                    .find_map(|(command, label, ..)| (*label == name).then_some(*command))
+                    .ok_or_else(|| format!("unknown command or global option: {name}"))?
+            }
+            None => return Err("command must be Unicode".into()),
+        }
+    };
+
+    let mut options = Options::default();
+    let mut arguments = argv.peekable();
+    if arguments.peek().is_some_and(|arg| arg == "--help") {
+        arguments.next();
+        if *machine || arguments.next().is_some() {
+            return Err("command help takes no arguments or --json".into());
+        }
+        return Ok(Action::Help(Some(command)));
+    }
+    match command {
+        Command::List => {
+            while let Some(flag) = arguments.next() {
+                let values = match flag.to_str() {
+                    Some("--tag-all") => &mut options.all,
+                    Some("--tag-any") => &mut options.any,
+                    Some("--exclude-tag") => &mut options.exclude,
+                    _ => {
+                        return Err(
+                            "list accepts only --tag-all, --tag-any and --exclude-tag".into()
+                        )
+                    }
+                };
+                let tag = arguments
+                    .next()
+                    .and_then(|tag| tag.into_string().ok())
+                    .filter(|tag| !tag.is_empty() && tag.trim() == tag)
+                    .ok_or(
+                        "filter requires a nonempty Unicode TAG without surrounding whitespace",
+                    )?;
+                values.push(tag);
+            }
+        }
+        Command::Inspect | Command::Validate => {
+            let positional = arguments.next();
+            let explicit = positional.as_deref().is_some_and(|arg| arg == "--");
+            let positional = if explicit {
+                Some(arguments.next().ok_or("-- requires PATH")?)
+            } else {
+                positional
+            };
+            if let Some(path) = positional {
+                let text = path.to_str().ok_or("PATH must be Unicode")?;
+                if !explicit && text.starts_with('-') {
+                    return Err("unexpected option; use -- before a PATH starting with -".into());
+                }
+                options.path = Some(note_id(Path::new(text))?);
+            } else if matches!(command, Command::Inspect) {
+                return Err("inspect requires PATH".into());
+            }
+        }
+        Command::Doctor | Command::Refresh | Command::Tags => {}
+    }
+    if arguments.next().is_some() {
+        return Err("unexpected argument; use COMMAND --help".into());
+    }
+    Ok(Action::Workspace {
+        root,
+        command,
+        options,
+    })
+}
+
+fn note_id(path: &Path) -> Result<String, String> {
+    let invalid =
+        || "PATH must identify a workspace-relative note without parent traversal".to_owned();
+    let components: Vec<_> = path
+        .components()
+        .map(|part| match part {
+            Component::Normal(name) => name.to_str().ok_or_else(invalid),
+            _ => Err(invalid()),
+        })
+        .collect::<Result<_, _>>()?;
+    if components.is_empty() {
+        return Err(invalid());
+    }
+    Ok(components.join("/"))
+}

@@ -15,7 +15,7 @@ jobs:
         tools:
           - name: minimum
             nvim: '0.10.0'
-            rust: '1.61.0'
+            rust: '1.85.0'
             windows_nvim_sha256: e32390f8ed607c9a3749c2faba68e1dd9ecc6fa9a7cae544e4dadd810766d064
           - name: current
             nvim: '0.12.4'
@@ -48,7 +48,10 @@ jobs:
           }
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
           Join-Path $env:RUNNER_TEMP 'nvim-win64/bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - run: rustup toolchain install ${{ matrix.tools.rust }} --profile minimal
+      - run: rustup toolchain install ${{ matrix.tools.rust }} --profile minimal --component rustfmt --component clippy
+      - run: cargo fetch --locked
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.tools.rust }}
       - name: Provision pinned Lua tools
         run: python .github/setup_lua.py
       - run: python scripts/verify.py

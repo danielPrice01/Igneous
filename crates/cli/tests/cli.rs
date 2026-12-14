@@ -1,0 +1,282 @@
+use serde_json::{json, Value};
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "igneous cli {}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn cli(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_igneous"))
+            .current_dir(&self.0)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn machine(&self, status: i32, args: &[&str]) -> Value {
+        let mut argv = vec!["--json"];
+        argv.extend_from_slice(args);
+        let output = self.cli(&argv);
+        assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(output.stdout.last(), Some(&b'\n'));
+        assert_eq!(
+            output.stdout.iter().filter(|&&byte| byte == b'\n').count(),
+            1
+        );
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(response["schema_version"], 1);
+        assert_eq!(response["ok"], status == 0);
+        response[if status == 0 { "data" } else { "error" }].clone()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn inventory_help_and_version_do_not_need_a_workspace() {
+    let fixture = Fixture::new();
+    assert_eq!(fixture.cli(&[]).status.code(), Some(2));
+    assert_eq!(fixture.cli(&["--version"]).stdout, b"igneous 0.1.0\n");
+    let help = fixture.cli(&["--help"]);
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    for command in ["doctor", "refresh", "list", "tags", "inspect", "validate"] {
+        assert!(help
+            .lines()
+            .any(|line| line.starts_with(&format!("  {command} "))));
+        assert!(fixture.cli(&[command, "--help"]).status.success());
+    }
+    assert_eq!(fixture.machine(2, &["--help"])["code"], "usage");
+    assert_eq!(fixture.machine(2, &["search"])["code"], "usage");
+    for argv in [
+        &["--help", "--json"][..],
+        &["--version", "--json"],
+        &["--workspace", "--json", "list"],
+    ] {
+        let output = fixture.cli(argv);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stderr.is_empty());
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(response["error"]["code"], "usage");
+    }
+}
+
+#[test]
+fn skill_inventory_matches_recursive_help_and_examples_run() {
+    const SKILL: &str = include_str!("../../../.opencode/skills/knowledge-management/SKILL.md");
+    let fixture = Fixture::new();
+    let top = String::from_utf8(fixture.cli(&["--help"]).stdout).unwrap();
+    let commands: Vec<_> = top
+        .split_once("\nCommands:\n")
+        .unwrap()
+        .1
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .map(|line| line.split_whitespace().next().unwrap())
+        .collect();
+    let mut usage = std::collections::BTreeSet::new();
+    let mut flags = std::collections::BTreeSet::new();
+    for help in std::iter::once(top.clone()).chain(commands.iter().map(|command| {
+        let output = fixture.cli(&[command, "--help"]);
+        assert!(output.status.success(), "{command}");
+        String::from_utf8(output.stdout).unwrap()
+    })) {
+        for line in help.lines().map(str::trim) {
+            let invocation = line.strip_prefix("Usage: ").unwrap_or(line);
+            if invocation.starts_with("igneous ") {
+                usage.insert(invocation.to_owned());
+            }
+            if let Some((flag, _)) = line.split_once("  ") {
+                if flag.starts_with("--") {
+                    flags.insert(flag.to_owned());
+                }
+            }
+        }
+    }
+    let inventory = |heading: &str| {
+        SKILL
+            .split_once(heading)
+            .unwrap()
+            .1
+            .split_once("```text\n")
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0
+            .lines()
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(usage, inventory("### Syntax"));
+    assert_eq!(flags, inventory("### Options"));
+
+    fs::create_dir_all(fixture.0.join("notes/papers")).unwrap();
+    fs::write(
+        fixture.0.join("notes/papers/example.md"),
+        "---\ntags: [systems]\n---\n# Example",
+    )
+    .unwrap();
+    let examples = SKILL
+        .split_once("### Examples")
+        .unwrap()
+        .1
+        .split_once("```json\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0;
+    let examples: Vec<Vec<String>> = serde_json::from_str(examples).unwrap();
+    for example in examples {
+        let argv: Vec<_> = example.iter().map(String::as_str).collect();
+        let (program, args) = argv.split_first().unwrap();
+        assert_eq!(*program, "igneous");
+        let output = fixture.cli(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        if args.contains(&"--json") {
+            let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(response["ok"], true);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_notes_make_workspace_wide_results_fail() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let note = fixture.0.join("locked.md");
+    fs::write(&note, "# Locked").unwrap();
+    fs::set_permissions(&note, fs::Permissions::from_mode(0o000)).unwrap();
+    // Privileged test runners may still be able to read mode-000 files.
+    if fs::read(&note).is_err() {
+        for command in ["list", "tags", "refresh", "validate"] {
+            assert_eq!(fixture.machine(3, &[command])["code"], "io");
+        }
+        assert_eq!(fixture.machine(3, &["inspect", "locked.md"])["code"], "io");
+        assert_eq!(fixture.machine(4, &["doctor"])["code"], "failed_check");
+    }
+}
+
+#[test]
+fn read_only_workflow_filters_inspects_validates_and_refreshes() {
+    let fixture = Fixture::new();
+    let root = fixture.0.join("shared notes");
+    fs::create_dir_all(root.join("papers")).unwrap();
+    let paper = "---\r\ntitle: Wind\r\ntags: [paper, systems, paper]\r\nunknown: {reviewed: false}\r\n---\r\n# Wind\r\n";
+    fs::write(root.join("papers/風.md"), paper).unwrap();
+    fs::write(root.join("bad.md"), "---\na: 1\na: 2\n---").unwrap();
+    fs::write(root.join("-untagged.md"), "# Unlabeled").unwrap();
+    fs::write(root.join("old.md"), "---\ntags: [paper, archived]\n---\n").unwrap();
+    let run = |status, args: &[&str]| {
+        let mut argv = vec!["--workspace", "shared notes"];
+        argv.extend_from_slice(args);
+        fixture.machine(status, &argv)
+    };
+    assert_eq!(run(0, &["doctor"])["checks"][0]["ok"], true);
+    assert_eq!(run(0, &["refresh"]), json!({"documents": 4}));
+    assert_eq!(
+        run(
+            0,
+            &[
+                "list",
+                "--tag-all",
+                "paper",
+                "--tag-any",
+                "systems",
+                "--tag-any",
+                "archived",
+                "--exclude-tag",
+                "archived"
+            ]
+        ),
+        json!({"documents": [{"path":"papers/風.md","title":"Wind","tags":["paper","systems"]}]})
+    );
+    assert_eq!(
+        run(0, &["list", "--tag-any", "absent"]),
+        json!({"documents":[]})
+    );
+    assert_eq!(
+        run(0, &["tags"]),
+        json!({"tags":["archived","paper","systems"]})
+    );
+    let inspected = run(0, &["inspect", "papers/風.md"]);
+    assert_eq!(inspected["metadata"]["unknown"]["reviewed"], false);
+    assert_eq!(inspected["diagnostics"][0]["code"], "duplicate_tag");
+    assert_eq!(
+        run(0, &["inspect", "--", "-untagged.md"])["metadata"],
+        json!({})
+    );
+    assert_eq!(
+        run(0, &["validate", "papers/風.md"])["diagnostics"][0]["severity"],
+        "warning"
+    );
+    assert_eq!(run(0, &["inspect", "bad.md"])["metadata"], Value::Null);
+    let invalid = run(4, &["validate"]);
+    assert_eq!(invalid["code"], "invalid_document");
+    assert_eq!(invalid["details"]["diagnostics"][0]["line"], 3);
+    assert_eq!(invalid["details"]["diagnostics"][0]["column"], 1);
+    for args in [
+        &["inspect", "../outside.md"][..],
+        &["list", "--tag-all"],
+        &["tags", "--tag-any", "x"],
+    ] {
+        assert_eq!(run(2, args)["code"], "usage");
+    }
+    assert_eq!(run(3, &["inspect", "missing.md"])["code"], "io");
+    assert_eq!(
+        fs::read(root.join("papers/風.md")).unwrap(),
+        paper.as_bytes()
+    );
+    assert!(!root.join(".igneous").exists());
+
+    fs::write(root.join("swap.tmp"), "---\ntags: [new]\n---").unwrap();
+    fs::rename(root.join("swap.tmp"), root.join("old.md")).unwrap();
+    assert_eq!(
+        run(0, &["list", "--tag-all", "new"])["documents"][0]["path"],
+        "old.md"
+    );
+}
+
+#[test]
+fn implicit_workspace_uses_the_nearest_vault_and_explicit_root_wins() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.0.join(".igneous")).unwrap();
+    fs::create_dir(fixture.0.join("sub")).unwrap();
+    fs::write(fixture.0.join("root.md"), "# Root").unwrap();
+    fs::write(fixture.0.join("sub/sub.md"), "# Sub").unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_igneous"))
+            .current_dir(fixture.0.join("sub"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(run(&["--json", "refresh"])["data"]["documents"], 2);
+    assert_eq!(
+        run(&["--workspace", ".", "--json", "refresh"])["data"]["documents"],
+        1
+    );
+}

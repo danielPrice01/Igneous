@@ -1,0 +1,10 @@
+[package]
+name = "igneous"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+igneous-core = { path = "../core" }
+serde_json = "=1.0.157"

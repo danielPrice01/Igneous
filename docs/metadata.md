@@ -1,6 +1,9 @@
-# Portable note format (Phase 0 proposal)
+# Portable note format
 
 An ordinary UTF-8 Markdown file needs no frontmatter. Recognize YAML only when the first line is exactly `---` (after an optional UTF-8 BOM) and terminate it at the next line exactly `---`. Accept LF and CRLF. A thematic break later in the body cannot open metadata. Missing terminator, invalid UTF-8 or malformed YAML produces a diagnostic; never fix or rewrite a note during indexing.
+
+The framing limit is 64 KiB of original bytes between the fences, excluding
+the optional BOM and both fence lines. A closing fence can end at EOF.
 
 Example note, with illustrative local metadata:
 
@@ -17,7 +20,15 @@ review:
 # Example
 ```
 
-The header is one mapping with string keys. For portable inspection use JSON-compatible YAML 1.2 scalars, sequences and mappings; reject duplicate keys at any depth. An empty header is an empty mapping. Preserve unknown keys and nested values. Do not construct custom tagged objects, load files, resolve remote URLs or expand aliases. Unsupported YAML constructs receive diagnostics, not silent coercion. Bound parser input, nesting and work; a limit hit produces a diagnostic and leaves the source intact.
+The header is one mapping with string keys. The shared core reads
+JSON-compatible YAML 1.2 scalars, sequences and mappings and rejects duplicate
+keys at any depth. An empty header is an empty mapping. Unknown nested fields
+remain available to callers. Integer values must fit signed 64-bit, and
+floating-point values are rounded to finite IEEE 754 binary64. Quoted values
+retain their string type.
+Aliases, anchors, explicit tags and implicit merge keys are unsupported.
+Decoding stops at 32 nesting levels or 16,384 parser events. Diagnostics
+include a one-based source line and UTF-8 byte column.
 
 | Key | Proposed convention |
 | --- | --- |
@@ -28,6 +39,11 @@ The header is one mapping with string keys. For portable inspection use JSON-com
 | `status` | Workspace-defined reading state, not inferred from generated content |
 
 Paper conventions are optional; omit unknown values. Preserve tag spelling, Unicode and case. Slash-separated labels are ordinary strings: `systems/io` does not implicitly match `systems`. Duplicate labels are a warning and count once for filtering. Never replace a scalar `tags` value with a list on read. Standard relative Markdown links are preferred; an external URL is not a local document edge.
+
+The Rust index exposes distinct labels in bytewise UTF-8 order. Label filters
+can require every selected label, at least one of another set, and no
+excluded labels. All three conditions apply together. An empty filter matches
+every note. Filtering uses exact strings without normalization or case folding.
 
 `inspect.metadata` is `{}` when frontmatter is absent; it is `null` for invalid or unsupported YAML. With parseable YAML but an invalid recognized field, expose the decoded mapping unchanged, diagnose the field, and exclude that field from derived values. Diagnostics have `path`, `severity` (`warning` or `error`), stable `code`, and descriptive `message`; optional `line` and `column` are 1-based source line and UTF-8 byte column. Report structural or field errors with codes such as `invalid_yaml`, `duplicate_key`, `invalid_tags`; use `duplicate_tag` for repeated labels. Sort diagnostics by path, location (missing last), then code. Readers may continue indexing safe facts such as the relative path even if metadata is unusable.
 

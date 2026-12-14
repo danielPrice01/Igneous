@@ -1,6 +1,11 @@
-# Proposed CLI contract (no executable in Phase 0)
+# CLI contract
 
-`igneous` is a candidate name. The following grammar is for implementation and review, not an installed command reference. Brackets denote optional arguments; `...` denotes repeatable options. No implicit TUI or aliases. Use separate argv elements, including for paths containing spaces.
+Brackets denote optional arguments; `...` denotes repeatable options. Use
+separate argv elements, including for paths containing spaces. The executable
+is `igneous`; there are no aliases or implicit TUI. Build from source with
+`cargo build --locked -p igneous`.
+
+The grammar includes planned commands, identified in the separate table below.
 
 ```text
 igneous --version
@@ -18,7 +23,12 @@ igneous [--workspace DIR] [--json] graph [FILTER ...]
 igneous [--workspace DIR] tui
 ```
 
-Help/version are plain text and require no workspace. No arguments prints usage with exit 2. Explicit `DIR` takes precedence; otherwise use the configured root for this directory, then the nearest explicitly initialized ancestor, then the current directory. Do not create a marker by scanning. Vault initialization and its marker format require a separate write contract before implementation. Paths supplied as note identifiers are workspace-relative and cannot escape. Support `--` before positionals starting with a hyphen.
+Help/version are plain text and require no workspace. No arguments prints
+usage with exit 2. Explicit `DIR` takes precedence; otherwise select the
+nearest explicitly initialized ancestor, or the current directory when no
+marker exists. Configuration-file root selection is deferred to G06. Scanning
+never creates a marker. Paths supplied as note identifiers are workspace-relative
+and cannot escape. Use `--` before a note path starting with a hyphen.
 
 | Command | Success `data` object / behavior |
 | --- | --- |
@@ -28,12 +38,20 @@ Help/version are plain text and require no workspace. No arguments prints usage 
 | `tags` | `tags`: array of distinct label strings in bytewise UTF-8 order |
 | `inspect` | `path`, `metadata` (object or null), `diagnostics` as in [note format](metadata.md) |
 | `validate` | `diagnostics` for one note or all notes; an empty array is valid |
+
+Filters are `--tag-all TAG`, `--tag-any TAG`, `--exclude-tag TAG`; each takes one exact label and may repeat. Require every all-label, at least one any-label if supplied, and no excluded label. Omit all three to clear filters. Empty result sets are successful. Paths use `/` in output; deterministic path ordering compares unmodified UTF-8 bytes. List titles fall back to filename stem.
+
+Search, grep, graph, backlinks, duplicate detection and interactive browsing
+are not public CLI commands in this slice.
+
+| Planned command | Proposed success `data` or behavior |
+| --- | --- |
 | `search` | `documents`: same rows as list, fuzzy title/path matches in descending relevance then path order |
-| `grep` | `matches`: array of `{path,line,text}` for case-sensitive literal substrings; one row per matching source line, ordered by path then 1-based line |
-| `graph` | `nodes`: array of relative paths; `edges`: array of `{from,to}` unique resolved directed document pairs between retained nodes, sorted by `from`, then `to` |
+| `grep` | `matches`: array of `{path,line,text}` for case-sensitive literal substrings, ordered by path then 1-based line |
+| `graph` | `nodes`: relative paths; `edges`: unique directed `{from,to}` pairs between retained nodes |
 | `tui` | Interactive terminal browsing, requires a terminal; no machine output mode |
 
-Filters are `--tag-all TAG`, `--tag-any TAG`, `--exclude-tag TAG`; each takes one exact label and may repeat. Require every all-label, at least one any-label if supplied, and no excluded label. Omit all three to clear filters. Queries and grep text must be nonempty. Empty result sets are successful. Paths use `/` in output; deterministic path ordering compares unmodified UTF-8 bytes. List titles fall back to filename stem. Additional agent operations such as duplicate detection require their feature contracts before exposure.
+Planned search queries and grep text must be nonempty.
 
 ## Machine output v1
 
@@ -45,7 +63,7 @@ as a document path; an explicit unrepresentable path argument is a usage error.
 
 Default output is human-readable. With `--json`, every noninteractive command emits one UTF-8 JSON object plus LF on stdout, even on error. No color, prompts or logs on stdout. `schema_version` is integer `1`; consumers reject unsupported versions and tolerate additive fields. `ok:true` carries `data`; `ok:false` carries `error:{code,message,details?}`. `details` is an optional object. Error codes and exit statuses are stable; prose is not. No command above modifies source notes.
 
-Example proposed argv: `igneous --workspace "/my notes" --json list --tag-all systems`. Possible response:
+Example invocation: `igneous --workspace "/my notes" --json list --tag-all systems`. Possible response:
 
 ```json
 {"schema_version":1,"ok":true,"data":{"documents":[{"path":"papers/example.md","title":"Example","tags":["systems"]}]}}
@@ -59,6 +77,11 @@ Example proposed argv: `igneous --workspace "/my notes" --json list --tag-all sy
 | 3 | Missing/inaccessible workspace or requested document; read failed | `io` |
 | 4 | Validation errors or failed doctor check | `invalid_document` / `failed_check` |
 
-For exit 4 put the complete diagnostics or checks array in `error.details` under its original key. Warnings alone do not fail validation. `inspect` may succeed on a readable malformed note so that callers can inspect its diagnostics. Interactive launch/help/version reject `--json` as a usage error in machine mode.
+For exit 4 the diagnostics or checks array is in `error.details` under its
+original key. Warnings alone do not fail validation. `inspect` may succeed on
+a readable malformed note so that callers can inspect its diagnostics. Failed
+scans or read failures do not produce successful workspace-wide results.
+Help and version reject `--json` as a usage error in machine mode.
 
-Future acceptance: compare recursive help to the implemented skill inventory; run examples on isolated read-only fixtures, checking stdout framing, exit statuses, missing notes, malformed YAML, label combinations, empty results and identical source bytes before/after. Search, graph browsing and TUI availability follow their feature phases; listing a grammar here does not enable it.
+The verifier compares recursive help to the skill inventory and runs the
+documented examples on isolated fixtures.

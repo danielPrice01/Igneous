@@ -1,10 +1,11 @@
 local api = vim.api
 local M = {}
 
-local defaults = { enabled = true, filetypes = { "markdown" } }
+local defaults = { enabled = true, filetypes = { "markdown" }, backend = "igneous-backend" }
 local command = "IgneousToggle"
 local command_description = "Toggle Igneous rendering in the current Markdown buffer"
-local config, autocmds, presentation, last_error, registered_command
+local refresh_command = "IgneousRefresh"
+local config, autocmds, presentation, backend, last_error, registered_commands
 local attached = {}
 
 local function record_error(err)
@@ -32,6 +33,9 @@ local function validate(opts)
     if type(filetype) ~= "string" or filetype == "" then
       error("igneous.setup: filetypes must be a list of nonempty strings", 3)
     end
+  end
+  if options.backend ~= false and (type(options.backend) ~= "string" or options.backend == "") then
+    error("igneous.setup: backend must be an executable name or path, or false", 3)
   end
   return options
 end
@@ -90,8 +94,25 @@ local function toggle()
   end
 end
 
+local function refresh(request)
+  if config.backend == false then
+    vim.notify("Igneous: backend refresh is disabled", vim.log.levels.WARN)
+    return
+  end
+  backend = backend or require("igneous.backend")
+  local root = request.args == "" and vim.fn.getcwd() or vim.fn.fnamemodify(request.args, ":p")
+  backend.refresh(config.backend, root, function(documents, err)
+    if err then
+      record_error(err)
+      vim.notify("Igneous: " .. err, vim.log.levels.WARN)
+    else
+      vim.notify(("Igneous: indexed %d documents"):format(documents))
+    end
+  end)
+end
+
 --- Apply editor configuration, using defaults for omitted options.
----@param opts? { enabled?: boolean, filetypes?: string[] }
+---@param opts? { enabled?: boolean, filetypes?: string[], backend?: string|false }
 function M.setup(opts)
   local options = validate(opts)
   if vim.fn.has("nvim-0.10") ~= 1 then
@@ -99,11 +120,21 @@ function M.setup(opts)
   end
 
   if not config then
-    if api.nvim_get_commands({})[command] then
-      error("igneous.setup: :" .. command .. " is already defined", 2)
+    local existing = api.nvim_get_commands({})
+    for _, name in ipairs({ command, refresh_command }) do
+      if existing[name] then
+        error("igneous.setup: :" .. name .. " is already defined", 2)
+      end
     end
     api.nvim_create_user_command(command, toggle, { desc = command_description, force = false })
-    registered_command = api.nvim_get_commands({})[command]
+    api.nvim_create_user_command(refresh_command, refresh, {
+      desc = "Refresh an Igneous workspace with the Rust backend",
+      nargs = "?",
+      complete = "dir",
+      force = false,
+    })
+    existing = api.nvim_get_commands({})
+    registered_commands = { [command] = existing[command], [refresh_command] = existing[refresh_command] }
     autocmds = {
       api.nvim_create_autocmd({ "FileType", "BufEnter", "BufWinEnter" }, {
         desc = "Check Igneous buffer eligibility",
@@ -128,6 +159,9 @@ function M.setup(opts)
     }
   end
 
+  if backend and config and config.backend ~= options.backend then
+    backend.stop()
+  end
   config, last_error = options, nil
   for buf in pairs(attached) do
     reconcile(buf)
@@ -146,16 +180,23 @@ function M.teardown()
   for _, id in ipairs(autocmds) do
     pcall(api.nvim_del_autocmd, id)
   end
-  local registered = api.nvim_get_commands({})[command]
-  if
-    registered
-    and registered.callback == registered_command.callback
-    and registered.definition == registered_command.definition
-    and registered.script_id == registered_command.script_id
-  then
-    api.nvim_del_user_command(command)
+  if backend then
+    backend.stop()
+    backend = nil
   end
-  config, autocmds, last_error, registered_command = nil, nil, nil, nil
+  local commands = api.nvim_get_commands({})
+  for name, original in pairs(registered_commands) do
+    local current = commands[name]
+    if
+      current
+      and current.callback == original.callback
+      and current.definition == original.definition
+      and current.script_id == original.script_id
+    then
+      api.nvim_del_user_command(name)
+    end
+  end
+  config, autocmds, last_error, registered_commands = nil, nil, nil, nil
   for buf in pairs(attached) do
     detach(buf)
   end

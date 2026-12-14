@@ -1,0 +1,285 @@
+mod args;
+
+use std::collections::BTreeSet;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use args::{Action, Command, Options};
+use igneous_core::index::{Diagnostic, Index};
+use igneous_core::labels::Filter;
+use igneous_core::metadata::Value as Metadata;
+use igneous_core::workspace::Workspace;
+use serde_json::{json, Value};
+
+fn main() -> ExitCode {
+    let argv: Vec<_> = std::env::args_os().skip(1).collect();
+    // Honor JSON on invalid leading option combinations, including --help --json.
+    let json_in_prefix = argv
+        .iter()
+        .take_while(|arg| arg.to_string_lossy().starts_with('-'))
+        .any(|arg| arg == "--json");
+    let no_arguments = argv.is_empty();
+    let mut machine = false;
+    let response = match args::parse(argv.into_iter(), &mut machine) {
+        Ok(Action::Help(command)) => return plain(&args::help(command)),
+        Ok(Action::Version) => return plain(concat!("igneous ", env!("CARGO_PKG_VERSION"), "\n")),
+        Ok(Action::Workspace {
+            root,
+            command,
+            options,
+        }) => execute(root, command, options),
+        Err(message) => Err(Failure::new(2, "usage", message)),
+    };
+    let (status, printed) = match (response, machine || json_in_prefix) {
+        (Ok((data, _)), true) => (0, wire(json!({"schema_version":1, "ok":true, "data":data}))),
+        (Ok((_, human)), false) => (0, human_lines(&mut io::stdout().lock(), &human)),
+        (Err(failure), true) => (
+            failure.status,
+            wire(json!({"schema_version":1, "ok":false, "error":failure.value})),
+        ),
+        (Err(failure), false) if no_arguments => (
+            failure.status,
+            io::stderr().lock().write_all(args::help(None).as_bytes()),
+        ),
+        (Err(failure), false) => (
+            failure.status,
+            human_lines(&mut io::stderr().lock(), &failure.human),
+        ),
+    };
+    if printed.is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::from(status)
+}
+
+fn plain(text: &str) -> ExitCode {
+    if io::stdout().lock().write_all(text.as_bytes()).is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn wire(response: Value) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &response)?;
+    stdout.write_all(b"\n")?;
+    stdout.flush()
+}
+
+fn human_lines(output: &mut impl Write, lines: &[String]) -> io::Result<()> {
+    for line in lines {
+        for character in line.chars() {
+            if character.is_control() {
+                write!(output, "{}", character.escape_default())?;
+            } else {
+                write!(output, "{character}")?;
+            }
+        }
+        writeln!(output)?;
+    }
+    output.flush()
+}
+
+type Report = (Value, Vec<String>);
+
+struct Failure {
+    status: u8,
+    value: Value,
+    human: Vec<String>,
+}
+
+impl Failure {
+    fn new(status: u8, code: &str, message: String) -> Self {
+        let mut human = vec![message.clone()];
+        if status == 2 {
+            human.push("Run igneous --help for usage.".into());
+        }
+        Self {
+            status,
+            value: json!({"code":code,"message":message}),
+            human,
+        }
+    }
+
+    fn io(error: impl ToString) -> Self {
+        Self::new(3, "io", error.to_string())
+    }
+
+    fn with_details(mut self, details: Value, lines: Vec<String>) -> Self {
+        self.value["details"] = details;
+        self.human.extend(lines);
+        self
+    }
+}
+
+fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<Report, Failure> {
+    let current = std::env::current_dir().map_err(Failure::io)?;
+    let workspace = Workspace::resolve(&current, root.as_deref(), None).map_err(Failure::io)?;
+    let snapshot = Index::build(&workspace, &[]).and_then(|index| {
+        if let Some(error) = index.diagnostics().iter().find(|diagnostic| {
+            diagnostic.code == "read_failed"
+                && options
+                    .path
+                    .as_ref()
+                    .is_none_or(|path| diagnostic.path == *path)
+        }) {
+            return Err(io::Error::other(format!(
+                "{}: {}",
+                error.path, error.message
+            )));
+        }
+        Ok(index)
+    });
+    if matches!(command, Command::Doctor) {
+        let (ok, message) = match snapshot {
+            Ok(_) => (true, "workspace can be scanned".into()),
+            Err(error) => (false, error.to_string()),
+        };
+        let checks = json!({"checks":[{"name":"workspace","ok":ok,"message":message}]});
+        return if ok {
+            Ok((checks, vec![message]))
+        } else {
+            Err(
+                Failure::new(4, "failed_check", "workspace check failed".into())
+                    .with_details(checks, vec![message]),
+            )
+        };
+    }
+    let index = snapshot.map_err(Failure::io)?;
+    match command {
+        Command::Doctor => unreachable!("doctor handled above"),
+        Command::Refresh => {
+            let count = index.documents(Filter::default()).count();
+            Ok((
+                json!({"documents":count}),
+                vec![format!("{count} documents")],
+            ))
+        }
+        Command::List => {
+            let all: Vec<_> = options.all.iter().map(String::as_str).collect();
+            let any: Vec<_> = options.any.iter().map(String::as_str).collect();
+            let exclude: Vec<_> = options.exclude.iter().map(String::as_str).collect();
+            let (documents, lines): (Vec<_>, Vec<_>) = index
+                .documents(Filter {
+                    all: &all,
+                    any: &any,
+                    exclude: &exclude,
+                })
+                .map(|doc| {
+                    (
+                        json!({"path":doc.path,"title":doc.title,"tags":doc.tags}),
+                        format!("{}  {}", doc.path, doc.title),
+                    )
+                })
+                .unzip();
+            Ok((json!({"documents":documents}), lines))
+        }
+        Command::Tags => {
+            let tags: BTreeSet<_> = index
+                .documents(Filter::default())
+                .flat_map(|doc| doc.tags.iter())
+                .collect();
+            Ok((json!({"tags":tags}), tags.into_iter().cloned().collect()))
+        }
+        Command::Inspect | Command::Validate => inspect(&index, command, options.path.as_deref()),
+    }
+}
+
+fn inspect(index: &Index, command: Command, path: Option<&str>) -> Result<Report, Failure> {
+    let document = path
+        .map(|path| {
+            index
+                .documents(Filter::default())
+                .find(|doc| doc.path == path)
+                .ok_or_else(|| Failure::io(format!("note not found: {path}")))
+        })
+        .transpose()?;
+    let diagnostics: Vec<_> = index
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| path.is_none_or(|path| diagnostic.path == path))
+        .collect();
+    let mut lines: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let position = diagnostic
+                .position
+                .map_or_else(String::new, |(line, column)| format!(":{line}:{column}"));
+            format!(
+                "{}{position}: {}: {}",
+                diagnostic.path,
+                severity(diagnostic),
+                diagnostic.message
+            )
+        })
+        .collect();
+    let values: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic_value(diagnostic))
+        .collect();
+    if matches!(command, Command::Validate) {
+        let data = json!({"diagnostics":values});
+        if diagnostics.iter().any(|diagnostic| !diagnostic.warning) {
+            return Err(
+                Failure::new(4, "invalid_document", "validation failed".into())
+                    .with_details(data, lines),
+            );
+        }
+        if lines.is_empty() {
+            lines.push("No diagnostics.".into());
+        }
+        return Ok((data, lines));
+    }
+    let document = document.expect("inspect requires PATH");
+    let metadata = document.metadata.as_ref().map_or(Value::Null, |map| {
+        Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.clone(), metadata_value(value)))
+                .collect(),
+        )
+    });
+    lines.insert(0, metadata.to_string());
+    Ok((
+        json!({"path":document.path,"metadata":metadata,"diagnostics":values}),
+        lines,
+    ))
+}
+
+fn severity(diagnostic: &Diagnostic) -> &str {
+    if diagnostic.warning {
+        "warning"
+    } else {
+        "error"
+    }
+}
+
+fn diagnostic_value(diagnostic: &Diagnostic) -> Value {
+    let mut value = json!({
+        "path":diagnostic.path, "severity":severity(diagnostic),
+        "code":diagnostic.code, "message":diagnostic.message,
+    });
+    if let Some((line, column)) = diagnostic.position {
+        value["line"] = json!(line);
+        value["column"] = json!(column);
+    }
+    value
+}
+
+fn metadata_value(value: &Metadata) -> Value {
+    match value {
+        Metadata::Null => Value::Null,
+        Metadata::Bool(value) => json!(value),
+        Metadata::Integer(value) => json!(value),
+        Metadata::Float(value) => json!(value),
+        Metadata::String(value) => json!(value),
+        Metadata::Sequence(values) => Value::Array(values.iter().map(metadata_value).collect()),
+        Metadata::Mapping(values) => Value::Object(
+            values
+                .iter()
+                .map(|(key, value)| (key.clone(), metadata_value(value)))
+                .collect(),
+        ),
+    }
+}

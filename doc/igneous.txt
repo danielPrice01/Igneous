@@ -10,7 +10,7 @@ plugin manager or as a native package. It uses the `markdown` and
 The help index is included. Use `:help igneous.txt` after installing Igneous
 or adding it directly to 'runtimepath'.
 
-The runtime plugin registers a command and autocommands. By default,
+The runtime plugin registers commands and autocommands. By default,
 presentation loads when an eligible buffer is encountered. Eligibility
 requires an ordinary buffer (empty 'buftype') with a configured 'filetype'.
 There are no default mappings. Rendering works without a backend.
@@ -27,11 +27,14 @@ Configuration is optional. To apply the defaults explicitly: >lua
     require("igneous").setup({
       enabled = true,
       filetypes = { "markdown" },
+      backend = "igneous-backend",
     })
 <
 `enabled` is a boolean. Set it to `false` to disable rendering everywhere.
 `filetypes` is a list of exact filetype names. An empty list matches no
 buffers. Add a filetype only if its contents can be parsed as Markdown.
+`backend` is the executable name on $PATH, a path to the executable, or
+`false` to disable backend refresh. It does not affect rendering.
 
 `setup()` can be called before or after the runtime plugin loads. Subsequent
 calls replace the previous configuration, using defaults for omitted options.
@@ -44,13 +47,19 @@ COMMANDS                                                    *igneous-commands*
 :IgneousToggle          Toggle rendering for the current eligible buffer.
                         The setting lasts until that buffer is detached.
 
+                                                               *:IgneousRefresh*
+:IgneousRefresh [DIR]   Scan the selected workspace and report its note count.
+                        DIR defaults to Neovim's current working directory.
+                        Starts the optional backend on demand and does not
+                        write notes. The command times out after ten seconds.
+
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.
 
 ==============================================================================
 TEARDOWN                                                    *igneous-teardown*
 
-To remove the command, autocmds and presentation installed by Igneous: >lua
+To remove the commands, autocmds and presentation and stop a refresh: >lua
     require("igneous").teardown()
 <
 To re-enable the lifecycle, call `require("igneous").setup()` again.

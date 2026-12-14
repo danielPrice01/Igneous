@@ -2,7 +2,8 @@
 
 Igneous provides mode-aware Markdown rendering in Neovim. It uses the
 editor's Tree-sitter parsers and leaves the Markdown source intact. The
-shared Rust core and standalone CLI/TUI are planned.
+shared Rust core also powers a read-only CLI for workspace discovery, label
+filters, metadata inspection and validation.
 
 Put the repository on Neovim's `runtimepath` using your plugin manager or
 a native package. Rendering activates for ordinary Markdown buffers and
@@ -10,14 +11,25 @@ shows source outside Normal mode. Use `:IgneousToggle` for the current
 buffer, `:checkhealth igneous` for diagnostics, and `:help igneous-setup`
 for optional configuration.
 
+Build the CLI and optional editor backend using Rust 1.85 or newer:
+
+```sh
+cargo build --locked -p igneous -p igneous-backend
+```
+
+Use `target/debug/igneous --help` (or `target/debug/igneous.exe` on Windows).
+To enable `:IgneousRefresh`, put `igneous-backend` on `PATH` or set the
+`backend` option to its executable path. Refresh starts the subprocess on
+demand and leaves ordinary editing independent of it.
+
 Run `python3 scripts/verify.py` (`python scripts/verify.py` on Windows) for
 the offline checks. See [verification](docs/verification.md) for the required
 tool versions, individual selectors and CI matrix.
 
 - [Authoritative project specification](AGENTS.md)
-- [Architecture](docs/architecture.md), [backend protocol](docs/backend-protocol.md),
-  [CLI proposal](docs/cli-contract.md) and [note format](docs/metadata.md)
+- [Architecture](docs/architecture.md), [workspace contract](docs/workspace.md), [backend protocol](docs/backend-protocol.md),
+  [CLI contract](docs/cli-contract.md), [links](docs/links.md) and [note format](docs/metadata.md)
 - [Implementation plan](docs/implementation-plan.md), [feature status and ownership](docs/features.md)
   and [Phase 0](docs/phase-0.md) / [Phase 1 evidence](docs/phase-1.md)
 - [Editor and terminal compatibility](docs/compatibility.md)
-- [Working with notes before the CLI exists](.opencode/skills/knowledge-management/SKILL.md)
+- [Working with notes and the CLI](.opencode/skills/knowledge-management/SKILL.md)

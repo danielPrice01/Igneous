@@ -3,10 +3,12 @@
 From the repository root run `python scripts/verify.py` (or `python3 scripts/verify.py`).
 No package installation or network access is part of verification. Put Python 3.9+
 (the ledger uses `graphlib`),
-Neovim, `rustc`, Cargo and a working platform linker on `PATH` first. Provision
+Neovim, `rustc`, Cargo, rustfmt, Clippy and a working platform linker on `PATH` first. Provision
 the [pinned Lua tools and Neovim definitions](lua-tooling.md) for the full suite.
-With rustup, select an **already installed** toolchain. No Cargo workspace or
-third-party Neovim plugin is needed. Child processes have a two-minute timeout.
+With rustup, select an **already installed** toolchain. The default suite
+needs no third-party Neovim plugin. Child processes have a two-minute timeout.
+Provision the locked Rust dependencies beforehand with `cargo fetch --locked`
+using the same Cargo home as the verifier.
 
 | Selector | What runs |
 | --- | --- |
@@ -14,7 +16,8 @@ third-party Neovim plugin is needed. Child processes have a two-minute timeout.
 | `infra` | Verify invocation outside the repository, invalid arguments and failure handling for missing programs (injected independently of the host search path). |
 | `contracts` | Checks on the documented wire transcript, cancellation/error envelopes, proposed CLI grammar and machine-output example. No product executable is required. |
 | `nvim` | Version check and headless scratch-buffer test using the bundled Markdown Tree-sitter parser, inline virtual text, extmark inspection and namespace cleanup. Checks that source text survives. |
-| `rust` | Check both `rustc` and Cargo versions; compile, link and execute a standalone Rust 2021 fixture with warnings denied, checking success and usage exit codes. |
+| `rust [FEATURE_ID]` | Check the toolchain and run Cargo fmt, check, Clippy and tests for the shared Rust workspace. Select `B01`–`B06` for workspace core, `C05` or `C06` for links, or `F01` or `G04` for CLI contracts and skill coverage. Cargo dependency resolution is offline and locked. |
+| `backend` | Build the pinned private backend and exercise lazy, asynchronous Neovim refresh, failure and teardown in an isolated workspace. The Rust suite separately tests the wire protocol. |
 | `ledger [FEATURE_ID]` | Run the ledger test suite, then validate the planning ledger, optionally for one feature (e.g. `python scripts/verify.py ledger A01`). |
 | `editor [FEATURE_ID]` | Run the isolated Phase 1 headless editor tests; choose `G01`, `A01`, `A02`, or `G03` to run one feature. |
 | `lua` | Run StyLua, Luacheck and LuaLS against the editor code and test fixtures, using the pinned Neovim 0.10.0 definitions in both lanes. |
@@ -39,7 +42,7 @@ The G01 suite checks the shipped topics without generating tags at runtime.
 | Tool | Minimum probe lane | Current probe lane | Basis |
 | --- | --- | --- | --- |
 | Neovim | 0.10.0 | 0.12.4 | `virt_text_pos = "inline"` appeared in 0.10.0. Both probes require a functioning bundled `markdown` parser. |
-| Rust and Cargo | 1.61.0 | 1.100.1 | The probe returns `std::process::ExitCode` from `main`, stable in 1.61, to test the cross-platform success/usage contract. This is the foundation's toolchain baseline. Verify it against actual crates and dependencies when they land. |
+| Rust and Cargo | 1.85.0 | 1.100.1 | The owner approved moving the Phase 0 baseline from 1.61 to 1.85 for the patched capability filesystem crates and the event-based YAML parser used by the shared core. The Neovim minimum is unchanged. |
 
 `.github/workflows/verify.yml` defines six jobs: the two paired lanes on each of
 `ubuntu-24.04`, `macos-15` and `windows-2025`. CI provisions exact tool releases
@@ -54,9 +57,13 @@ product's behavior. See [Phase 1 evidence](phase-1.md) and [compatibility](compa
 for screen appearance, plugin load-order evidence and the scope of owner-stack
 testing. The stock headless suite alone does not establish these results.
 
-When Rust crates land, wire the required workspace fmt/check/clippy/test gates
-into the same entry point with offline dependencies. No placeholder workspace
-is needed for the Rust probe.
+The Rust workspace pins `cap-std` and `cap-fs-ext` 4.0.3 for directory-handle
+operations, `yaml-rust2` 0.13.2 for bounded event-based decoding,
+`pulldown-cmark` 0.13.6 for links and headings, and `serde_json` 1.0.157 for
+the CLI and backend wire format. The
+macOS traversal uses the already-locked `rustix` and `libc` versions for
+opening search-only directory handles. The executable probe continues to
+verify portable success and usage exit codes.
 
 ## Local evidence (2026-12-12–13)
 

@@ -12,12 +12,24 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor")
+CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend")
 OWNER_TESTS = {
     "navigation": "owner_navigation.lua",
     "editing": "owner_editing.lua",
     "presentation": "owner_presentation.lua",
     "combined": "owner_combined.lua",
+}
+RUST_TESTS = {
+    "B01": ("workspace",),
+    "B02": ("frontmatter", "metadata"),
+    "B03": ("labels",),
+    "B04": ("labels",),
+    "B05": ("index",),
+    "B06": ("watch",),
+    "C05": ("links",),
+    "C06": ("links",),
+    "F01": ("cli",),
+    "G04": ("cli",),
 }
 EDITOR_TESTS = {
     "G01": "lifecycle.lua",
@@ -101,7 +113,7 @@ def run_owner(directory, profile):
 
 
 def check_lua(directory):
-    paths = ("lua", "plugin", "tests/probes/nvim.lua", "tests/phase1")
+    paths = ("lua", "plugin", "tests/probes/nvim.lua", "tests/phase1", "tests/phase2")
     runtime = Path(os.environ.get("IGNEOUS_NVIM_RUNTIME", ""))
     if not runtime.is_absolute() or not (runtime / "lua/vim/_meta/api.lua").is_file():
         raise ValueError("set IGNEOUS_NVIM_RUNTIME to the Neovim 0.10.0 runtime directory")
@@ -139,9 +151,27 @@ def run(selector, directory, feature):
     elif selector == "nvim":
         version("nvim", r"NVIM v(\d+\.\d+\.\d+).*", (0, 10, 0), os.getenv("VERIFY_NVIM"))
         headless(ROOT / "tests/probes/nvim.lua", directory)
-    else:
+    elif selector == "backend":
+        target = directory / "target"
+        env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(target)}
+        check("cargo", "build", "--offline", "--locked", "-p", "igneous-backend", env=env)
+        executable = target / "debug" / ("igneous-backend.exe" if os.name == "nt" else "igneous-backend")
+        workspace = directory / "notes"
+        workspace.mkdir()
+        headless(ROOT / "tests/phase2/backend.lua", workspace, ROOT, executable)
+    elif selector == "rust":
+        env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(directory / "target")}
+        if feature:
+            targets = [arg for name in RUST_TESTS[feature] for arg in ("--test", name)]
+            package = "igneous" if feature in ("F01", "G04") else "igneous-core"
+            check("cargo", "test", "--offline", "--locked", "-p", package, *targets, env=env)
+            if feature == "B01":
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "workspace::", env=env)
+            if feature == "B06":
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "watch::", env=env)
+            return
         for binary in ("rustc", "cargo"):
-            version(binary, rf"{binary} (\d+\.\d+\.\d+).*", (1, 61, 0), os.getenv("VERIFY_RUST"))
+            version(binary, rf"{binary} (\d+\.\d+\.\d+).*", (1, 85, 0), os.getenv("VERIFY_RUST"))
         executable = directory / ("probe.exe" if os.name == "nt" else "probe")
         check("rustc", "--edition=2021", "-Dwarnings", ROOT / "tests/probes/rust.rs",
               "-o", executable, cwd=directory)
@@ -149,20 +179,26 @@ def run(selector, directory, feature):
         invalid = subprocess.run([executable, "unexpected"], cwd=directory, timeout=120)
         if invalid.returncode != 2:
             raise ValueError(f"expected usage exit 2, got {invalid.returncode}")
+        check("cargo", "fmt", "--all", "--", "--check", env=env)
+        check("cargo", "check", "--offline", "--locked", "--workspace", "--all-targets", env=env)
+        check("cargo", "clippy", "--offline", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings", env=env)
+        check("cargo", "test", "--offline", "--locked", "--workspace", env=env)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("selector", nargs="?", choices=("all", *CHECKS, "owner"), default="all")
-    parser.add_argument("feature", nargs="?", help="optional feature ID for editor or ledger, or owner profile")
+    parser.add_argument("feature", nargs="?", help="optional feature ID for editor, rust or ledger, or owner profile")
     args = parser.parse_args()
     if args.feature:
-        if args.selector not in {"editor", "ledger", "owner"}:
-            parser.error("a second argument is only valid with editor, ledger or owner")
+        if args.selector not in {"editor", "rust", "ledger", "owner"}:
+            parser.error("a second argument is only valid with editor, rust, ledger or owner")
         if args.selector == "editor" and args.feature not in EDITOR_TESTS:
             parser.error(f"no editor test for {args.feature}")
         if args.selector == "owner" and args.feature not in OWNER_TESTS:
             parser.error(f"no owner profile for {args.feature}")
+        if args.selector == "rust" and args.feature not in RUST_TESTS:
+            parser.error(f"no Rust test for {args.feature}")
     failed = False
     for selector in CHECKS if args.selector == "all" else (args.selector,):
         print(f"checking {selector}", flush=True)

@@ -1,4 +1,9 @@
-# Backend wire contract: proposed v1
+# Backend wire contract: v1
+
+`igneous-backend` is a private subprocess for Neovim integration. The editor
+starts it for `:IgneousRefresh`, then requests shutdown after that refresh.
+The command defaults to the working directory; callers can pass a directory
+explicitly. Rendering does not start the subprocess.
 
 Private child process, binary stdin/stdout pipes, stderr for logs. Each frame is **one UTF-8 JSON object followed by one LF byte**; no BOM, blank lines, batches or pretty printing. Embedded newlines in strings must be JSON-escaped. The maximum is 1,048,576 bytes per object, excluding LF, in either direction. Split a byte stream at LF before decoding (a pipe read can bisect a code point or contain several frames). Enforce the bound while accumulating. This is a JSON-RPC 2.0 profile; its framing and application version are separate from `jsonrpc`.
 
@@ -20,6 +25,11 @@ Example transcript, one frame per line, alternating client and server:
 `initialize` is the first and only handshake. `versions` is a nonempty array of integer application versions; select the highest common version. `root` is an existing absolute native directory path (on Windows, for example, JSON `"C:\\Notes"`). Return supported post-handshake request methods. An unsupported version returns `-32001` with `data.supported:[1]`, then exits. Invalid root returns `-32003`, then exits. The client waits for success before sending workspace calls. Out-of-state requests get `-32002`. Further workspace methods require documented schemas before advertisement.
 
 `workspace/refresh` atomically replaces the session's in-memory snapshot after a successful scan and returns its nonnegative integer document count. Serialize scans and publication per workspace: a later refresh cannot start its scan until the preceding refresh has published, failed or been cancelled. Reconcile watcher events received during a scan before declaring the workspace up to date. Test with a changed note and a second refresh while the first scan is paused; the final snapshot must contain the change. Content diagnostics are not transport failures.
+
+The private backend performs full scans on request. Its Phase 2 Neovim
+consumer does not subscribe to background filesystem updates. Cancelling an
+active scan prevents publication; a filesystem operation in progress may
+still finish before the next queued scan begins.
 
 `shutdown` stops acceptance of work, cancels outstanding requests, sends their terminal replies before its own reply, flushes and exits. On stdin EOF terminate without waiting for more data. On disconnect, the client fails pending requests, discards partial frames and never matches an old reply against a restarted child.
 
