@@ -128,12 +128,16 @@ local function check_treesitter(win)
   vim.wo[win].foldmethod = "expr"
   vim.wo[win].foldexpr = "v:lua.vim.treesitter.foldexpr()"
   vim.wo[win].foldlevel = 99
-  vim.cmd.redraw()
   local captures = {}
-  for _, capture in ipairs(vim.treesitter.get_captures_at_pos(0, 4, 2)) do
-    captures[#captures + 1] = capture.lang .. ":" .. capture.capture
-  end
-  assert(vim.tbl_contains(captures, "markdown_inline:markup.strong"), "missing Tree-sitter strong highlight")
+  wait_for("Tree-sitter strong highlight", function()
+    -- A redraw can schedule asynchronous parsing of the injected inline tree.
+    vim.cmd.redraw()
+    captures = {}
+    for _, capture in ipairs(vim.treesitter.get_captures_at_pos(0, 4, 2)) do
+      captures[#captures + 1] = capture.lang .. ":" .. capture.capture
+    end
+    return vim.tbl_contains(captures, "markdown_inline:markup.strong")
+  end)
   api.nvim_win_set_cursor(win, { 1, 0 })
   vim.cmd.normal({ "zc", bang = true })
   local fold = { vim.fn.foldclosed(1), vim.fn.foldclosedend(1) }

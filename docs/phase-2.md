@@ -71,6 +71,16 @@ also passed with the pinned owner fixtures on Neovim 0.12.4. Cross-compilation o
 targets passed for Windows MSVC and Linux GNU at Rust 1.85.0.
 Native Windows/Linux and hosted matrix checks are still pending.
 
+Hosted candidate `63c0d32ec3c28df632bc1044067bc2ad04086749`
+([run 49420337652](https://github.com/danielPrice01/Igneous/actions/runs/49420337652)):
+both Ubuntu lanes and minimum macOS passed. Both Windows lanes failed in the
+skill-inventory test because it required LF in checked-out Markdown. Current
+macOS passed the main verifier but the disabled Igneous control in the pinned
+Tree-sitter fixture did not observe the asynchronously parsed inline highlight
+on its first redraw. The follow-up exercises both CRLF and LF for skill
+inventory/examples and waits for the same required highlight in the fixture.
+The follow-up candidate still needs hosted verification.
+
 Independent skill verification compared the full CLI inventory with
 recursive help, ran the documented examples, and checked the Neovim command
 and defaults on both supported macOS lanes.

@@ -112,41 +112,36 @@ fn skill_inventory_matches_recursive_help_and_examples_run() {
             }
         }
     }
-    let inventory = |heading: &str| {
-        SKILL
-            .split_once(heading)
-            .unwrap()
-            .1
-            .split_once("```text\n")
-            .unwrap()
-            .1
-            .split_once("\n```")
-            .unwrap()
-            .0
-            .lines()
-            .map(str::to_owned)
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-    assert_eq!(usage, inventory("### Syntax"));
-    assert_eq!(flags, inventory("### Options"));
-
     fs::create_dir_all(fixture.0.join("notes/papers")).unwrap();
     fs::write(
         fixture.0.join("notes/papers/example.md"),
         "---\ntags: [systems]\n---\n# Example",
     )
     .unwrap();
-    let examples = SKILL
-        .split_once("### Examples")
-        .unwrap()
-        .1
-        .split_once("```json\n")
-        .unwrap()
-        .1
-        .split_once("\n```")
-        .unwrap()
-        .0;
-    let examples: Vec<Vec<String>> = serde_json::from_str(examples).unwrap();
+    // Git may check out Markdown with CRLF. Exercise both line endings
+    // regardless of the test host or its Git configuration.
+    let lf = SKILL.replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    let mut examples = Vec::new();
+    for skill in [&lf, &crlf] {
+        let inventory = |heading| {
+            skill_block(skill, heading, "```text")
+                .map(str::to_owned)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(usage, inventory("### Syntax"));
+        assert_eq!(flags, inventory("### Options"));
+        let json = skill_block(skill, "### Examples", "```json")
+            .collect::<Vec<_>>()
+            .join("\n");
+        let parsed: Vec<Vec<String>> = serde_json::from_str(&json).unwrap();
+        if examples.is_empty() {
+            examples = parsed;
+        } else {
+            assert_eq!(examples, parsed);
+        }
+    }
+    assert!(!examples.is_empty());
     for example in examples {
         let argv: Vec<_> = example.iter().map(String::as_str).collect();
         let (program, args) = argv.split_first().unwrap();
@@ -158,6 +153,19 @@ fn skill_inventory_matches_recursive_help_and_examples_run() {
             assert_eq!(response["ok"], true);
         }
     }
+}
+
+fn skill_block<'a>(skill: &'a str, heading: &str, fence: &str) -> impl Iterator<Item = &'a str> {
+    let mut lines = skill.lines();
+    assert!(
+        lines.any(|line| line == heading),
+        "missing skill section: {heading}"
+    );
+    assert!(
+        lines.any(|line| line == fence),
+        "missing code block in {heading}"
+    );
+    lines.take_while(|line| *line != "```")
 }
 
 #[cfg(unix)]
