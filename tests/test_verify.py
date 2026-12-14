@@ -26,7 +26,7 @@ class VerificationTests(unittest.TestCase):
     def test_help_lists_selectors(self):
         result = run("--help")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for selector in ("all", "infra", "nvim", "rust", "ledger", "contracts", "editor", "lua"):
+        for selector in ("all", "infra", "nvim", "rust", "ledger", "contracts", "editor", "lua", "owner"):
             self.assertIn(selector, result.stdout)
 
     def test_invalid_selector_or_misplaced_feature_fails(self):

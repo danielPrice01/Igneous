@@ -1,15 +1,24 @@
 """Offline verification; run with --help for selectors."""
 import argparse
+from io import BytesIO
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor")
+OWNER_TESTS = {
+    "navigation": "owner_navigation.lua",
+    "editing": "owner_editing.lua",
+    "presentation": "owner_presentation.lua",
+    "combined": "owner_combined.lua",
+}
 EDITOR_TESTS = {
     "G01": "lifecycle.lua",
     "A01": "render.lua",
@@ -55,9 +64,40 @@ def nvim_environment(directory):
     return env
 
 
-def headless(test, directory, *arguments):
+def headless(test, directory, *arguments, env=None):
     check("nvim", "--headless", "-u", "NONE", "-i", "NONE", "-n", "--noplugin",
-          "-l", test, *arguments, cwd=directory, env=nvim_environment(directory))
+          "-l", test, *arguments, cwd=directory, env=env or nvim_environment(directory))
+
+
+def run_owner(directory, profile):
+    source = Path(os.environ.get("IGNEOUS_OWNER_REPOS", ""))
+    if not source.is_absolute() or not source.is_dir():
+        raise ValueError("set IGNEOUS_OWNER_REPOS to the absolute directory containing the pinned Git repositories")
+
+    suite = ROOT / "tests/phase1"
+    pins = json.loads((suite / "owner-pins.json").read_text(encoding="utf-8"))
+    pack = directory / "plugin pack"
+    for name, (_, revision) in pins.items():
+        # Export the pinned Git objects, never uncommitted files or live config.
+        archive = subprocess.run(
+            ["git", "-C", source / name, "archive", "--format=zip", revision],
+            check=True, stdout=subprocess.PIPE, timeout=120,
+        )
+        with ZipFile(BytesIO(archive.stdout)) as files:
+            files.extractall(pack / name)
+
+    profiles = [profile] if profile else OWNER_TESTS
+    for name in profiles:
+        orders = [("baseline",), ("owner-first",), ("igneous-first",)] if name == "combined" else [()]
+        for arguments in orders:
+            with tempfile.TemporaryDirectory(prefix=f"{name} ", dir=directory) as fixture:
+                working = Path(fixture)
+                env = nvim_environment(working)
+                home = working / "home"
+                home.mkdir()
+                env["HOME"] = env["USERPROFILE"] = str(home)
+                env["IGNEOUS_OWNER_PLUGINS"] = str(pack)
+                headless(suite / OWNER_TESTS[name], working, *arguments, env=env)
 
 
 def check_lua(directory):
@@ -94,6 +134,8 @@ def run(selector, directory, feature):
                     headless(path, Path(fixture), "ui")
     elif selector == "lua":
         check_lua(directory)
+    elif selector == "owner":
+        run_owner(directory, feature)
     elif selector == "nvim":
         version("nvim", r"NVIM v(\d+\.\d+\.\d+).*", (0, 10, 0), os.getenv("VERIFY_NVIM"))
         headless(ROOT / "tests/probes/nvim.lua", directory)
@@ -111,14 +153,16 @@ def run(selector, directory, feature):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("selector", nargs="?", choices=("all", *CHECKS), default="all")
-    parser.add_argument("feature", nargs="?", help="optional feature ID for editor or ledger")
+    parser.add_argument("selector", nargs="?", choices=("all", *CHECKS, "owner"), default="all")
+    parser.add_argument("feature", nargs="?", help="optional feature ID for editor or ledger, or owner profile")
     args = parser.parse_args()
     if args.feature:
-        if args.selector not in {"editor", "ledger"}:
-            parser.error("feature ID is only valid with editor or ledger")
+        if args.selector not in {"editor", "ledger", "owner"}:
+            parser.error("a second argument is only valid with editor, ledger or owner")
         if args.selector == "editor" and args.feature not in EDITOR_TESTS:
             parser.error(f"no editor test for {args.feature}")
+        if args.selector == "owner" and args.feature not in OWNER_TESTS:
+            parser.error(f"no owner profile for {args.feature}")
     failed = False
     for selector in CHECKS if args.selector == "all" else (args.selector,):
         print(f"checking {selector}", flush=True)

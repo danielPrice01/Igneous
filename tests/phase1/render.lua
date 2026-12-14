@@ -89,34 +89,29 @@ local function expect_highlight(line, col, group)
   return assert(highlight(line, col, group), ("line %d byte %d needs %s"):format(line, col, group))
 end
 
-local function expect_overlay(line, col, glyph)
-  for _, mark in ipairs(marks) do
-    local details = mark[4]
-    if mark[2] == line - 1 and mark[3] == col and details.virt_text_pos == "overlay" then
-      assert(details.virt_text[1][1] == glyph)
-      return
-    end
-  end
-  error(("line %d byte %d needs overlay %s"):format(line, col, glyph))
+local function expect_marker(line, col, group)
+  local details = expect_highlight(line, col, group)
+  assert(details.end_row == line - 1 and details.end_col == col + 1, "only the marker cell should be highlighted")
 end
 
 for _, mark in ipairs(marks) do
   assert(mark[2] ~= 0, "plain and incomplete syntax should retain its presentation")
   assert(mark[4].conceal == nil, "renderer must coexist with existing window conceal settings")
+  assert(mark[4].virt_text == nil, "renderer must not cover source cells or foreign decorations")
 end
 
 expect_highlight(3, 2, "@markup.heading.1")
 expect_highlight(3, 8, "@markup.strong")
 expect_highlight(5, 0, "@markup.heading.2")
 expect_highlight(6, 0, "@markup.heading.2")
-expect_overlay(8, 0, "•")
-expect_overlay(9, 2, "•")
-expect_overlay(11, 0, "•")
+expect_marker(8, 0, "@markup.list")
+expect_marker(9, 2, "@markup.list")
+expect_marker(11, 0, "@markup.list")
 expect_highlight(13, 2, "@markup.list")
 expect_highlight(15, 1, "@markup.list")
 expect_highlight(17, 2, "@markup.quote")
-expect_overlay(17, 0, "│")
-expect_overlay(18, 2, "│")
+expect_marker(17, 0, "@punctuation.special")
+expect_marker(18, 2, "@punctuation.special")
 expect_highlight(20, 2, "@punctuation.special")
 
 local inline = lines[22]
@@ -154,16 +149,6 @@ assert(not highlight(37, 17, "@markup.italic"))
 render.paint(buf)
 assert(#decorations(buf) == #marks, "repaint should replace existing decorations")
 
-api.nvim_set_option_value("ambiwidth", "double", {})
-render.paint(buf)
-marks = decorations(buf)
-expect_highlight(8, 0, "@markup.list")
-expect_highlight(17, 0, "@punctuation.special")
-for _, mark in ipairs(marks) do
-  assert(not mark[4].virt_text, "wide glyphs must not replace one-cell source markers")
-end
-api.nvim_set_option_value("ambiwidth", "single", {})
-
 local blank = api.nvim_create_buf(false, true)
 render.paint(blank)
 assert(#decorations(blank) == 0)
@@ -182,14 +167,15 @@ render.clear(blank)
 render.paint(blank)
 
 local get_parser = vim.treesitter.get_parser
+local get_string_parser = vim.treesitter.get_string_parser
 local large = api.nvim_create_buf(false, true)
 api.nvim_buf_set_lines(large, 0, -1, false, { "# Small" })
 render.paint(large)
 assert(#decorations(large) == 1)
 local parser_calls = 0
-rawset(vim.treesitter, "get_parser", function(...)
+rawset(vim.treesitter, "get_string_parser", function(...)
   parser_calls = parser_calls + 1
-  return get_parser(...)
+  return get_string_parser(...)
 end)
 local wide_line = "# " .. ("x"):rep(65536)
 api.nvim_buf_set_lines(large, 0, -1, false, { wide_line })
@@ -204,11 +190,11 @@ render.paint(large)
 assert(parser_calls == 1 and #decorations(large) == 1, "render after the buffer shrinks")
 api.nvim_buf_delete(large, { force = true })
 
-rawset(vim.treesitter, "get_parser", function()
+rawset(vim.treesitter, "get_string_parser", function()
   error("fixture: missing Tree-sitter parser")
 end)
 render.paint(buf)
-rawset(vim.treesitter, "get_parser", get_parser)
+rawset(vim.treesitter, "get_string_parser", get_string_parser)
 assert(#decorations(buf) == 0, "a missing parser should fall back to source")
 
 local language_add = vim.treesitter.language.add
@@ -227,6 +213,42 @@ api.nvim_buf_set_lines(block_only, 2, 3, false, { "**bold again**" })
 render.paint(block_only)
 assert(#decorations(block_only) == 2, "inline decorations recover when parser is available")
 api.nvim_buf_delete(block_only, { force = true })
+
+local alternate = api.nvim_create_buf(false, true)
+api.nvim_set_option_value("filetype", "markdown", { buf = alternate })
+api.nvim_buf_set_lines(alternate, 0, -1, false, { "# Heading", "local value = 1" })
+render.paint(alternate)
+assert(#decorations(alternate) == 1, "fixture starts with Markdown decorations")
+vim.treesitter.language.register("lua", "markdown")
+vim.treesitter.start(alternate)
+local native_parser = assert(get_parser(alternate))
+assert(native_parser:lang() == "lua", "fixture must use the bundled alternate parser")
+native_parser:parse(true)
+assert(#vim.treesitter.get_captures_at_pos(alternate, 1, 0) > 0, "fixture must use the native highlighter")
+render.paint(alternate)
+assert(get_parser(alternate) == native_parser, "painting must preserve the highlighter's cached parser")
+assert(#vim.treesitter.get_captures_at_pos(alternate, 1, 0) > 0, "painting must preserve native highlights")
+assert(#decorations(alternate) == 0, "a non-Markdown mapping should fall back to source")
+api.nvim_buf_delete(alternate, { force = true })
+vim.treesitter.language.register("markdown", "markdown")
+
+for _, filetype in ipairs({ "markdown", "pandoc" }) do
+  local explicit = api.nvim_create_buf(false, true)
+  vim.bo[explicit].filetype = filetype
+  api.nvim_buf_set_lines(explicit, 0, -1, false, { "# Heading", "local value = 1" })
+  vim.treesitter.start(explicit, "lua")
+  local active = assert(get_parser(explicit, "lua"))
+  render.paint(explicit)
+  assert(get_parser(explicit, "lua") == active, "rendering must not take over an explicitly requested native parser")
+  api.nvim_buf_delete(explicit, { force = true })
+end
+
+local custom = api.nvim_create_buf(false, true)
+api.nvim_set_option_value("filetype", "pandoc", { buf = custom })
+api.nvim_buf_set_lines(custom, 0, -1, false, { "# Heading with **emphasis**" })
+render.paint(custom)
+assert(#decorations(custom) == 2, "configured alternate filetypes should still render as Markdown")
+api.nvim_buf_delete(custom, { force = true })
 
 render.paint(buf)
 render.clear(buf)

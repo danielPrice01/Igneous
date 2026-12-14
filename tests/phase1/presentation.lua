@@ -114,15 +114,6 @@ equal(1, paint_count[buf], "two windows and duplicate attach still paint once")
 equal(nil, paint_count[other], "hidden buffer is not painted")
 equal(original_options, window_options(), "initial paint preserves foreign window options")
 
-vim.cmd.set("ambiwidth=double")
-await(function()
-  return paint_count[buf] == 2
-end, "display-width changes should repaint unchanged content")
-vim.cmd.set("ambiwidth=single")
-await(function()
-  return paint_count[buf] == 3
-end, "restoring display width should repaint unchanged content")
-
 local before_transitions = paint_count[buf]
 local observed = {}
 local watcher = api.nvim_create_autocmd("ModeChanged", {
@@ -231,5 +222,62 @@ api.nvim_buf_delete(buf, { force = true })
 presentation.teardown()
 drain()
 assert(not api.nvim_buf_is_valid(buf), "wiping an attached buffer is safe")
+
+-- Use the real renderer for a native external reload. Comparing bytes catches
+-- CRLF or final-EOL changes that a line-table comparison would hide.
+package.preload["igneous.render"] = nil
+package.loaded["igneous.render"] = nil
+local path = vim.fn.tempname() .. ".md"
+local function write_bytes(destination, bytes)
+  local file = assert(io.open(destination, "wb"))
+  assert(file:write(bytes))
+  assert(file:close())
+end
+local function read_bytes()
+  local file = assert(io.open(path, "rb"))
+  local bytes = file:read("*a")
+  assert(file:close())
+  return bytes
+end
+
+local source = "# Heading\r\n\r\n- Item"
+write_bytes(path, source)
+vim.cmd.edit(vim.fn.fnameescape(path))
+local note = api.nvim_get_current_buf()
+vim.bo[note].autoread = true
+local render = require("igneous.render")
+local render_ns = api.nvim_get_namespaces()["igneous.render"]
+assert(render and render_ns)
+presentation.attach(note)
+await(function()
+  return #marks(note, render_ns) > 0
+end, "render the CRLF fixture")
+keypress("i<Esc>v<Esc>")
+drain()
+equal("dos", vim.bo[note].fileformat, "CRLF buffer format is unchanged")
+equal(false, vim.bo[note].endofline, "missing final EOL is unchanged")
+equal(source, read_bytes(), "display transitions preserve disk bytes")
+
+local replacement = "Plain text\r\n\r\n## New heading"
+local uv = vim.uv --[[@as table]]
+local stat = assert(uv.fs_stat(path))
+local sibling = path .. ".replacement"
+write_bytes(sibling, replacement)
+assert(uv.fs_utime(sibling, stat.atime.sec, stat.mtime.sec + 2))
+assert(uv.fs_rename(sibling, path))
+vim.cmd.checktime()
+await(function()
+  local painted = marks(note, render_ns)
+  return #painted == 1 and painted[1][2] == 2 and painted[1][4].hl_group == "@markup.heading.2"
+end, "native reload removes obsolete marks and paints the new heading")
+equal(
+  { "Plain text", "", "## New heading" },
+  api.nvim_buf_get_lines(note, 0, -1, false),
+  "native reload reads new bytes"
+)
+presentation.teardown()
+drain()
+equal(replacement, read_bytes(), "reload and teardown never write the fixture")
+assert(vim.fn.delete(path) == 0)
 
 print("A02 presentation checks passed")

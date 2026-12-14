@@ -15,7 +15,7 @@ Use this skill to work directly with an authorized directory of Markdown notes. 
 
 Use Neovim 0.10 or newer. Load Igneous on `runtimepath` through your plugin manager or as a native Neovim package. Rendering uses the `markdown` and `markdown_inline` Tree-sitter parsers and needs no backend or third-party plugin. If `markdown` cannot load, Igneous shows source; if only `markdown_inline` cannot load, block decorations still work.
 
-Open a Markdown note normally. By default, Igneous renders in Normal mode and shows source in Insert, all Visual modes and other modes. It decorates the display without changing the Markdown text or writing the file. The default applies to ordinary buffers (empty `buftype`) with `filetype=markdown`. Igneous installs no default mappings.
+Open a Markdown note normally. By default, Igneous renders in Normal mode and shows source in Insert, all Visual modes and other modes. It styles the display without changing the Markdown text or writing the file. List and quote markers retain their original characters. The default applies to ordinary buffers (empty `buftype`) with `filetype=markdown`. Igneous installs no default mappings.
 
 Buffers above 2,000 lines or 64 KiB of buffer text stay in source view.
 
@@ -36,7 +36,7 @@ require("igneous").setup({
 
 Use `enabled = false` to disable rendering everywhere. `filetypes` is a list of exact names for buffers whose contents can be parsed as Markdown; an empty list matches none. Later `setup()` calls use defaults for omitted options. To remove Igneous's toggle command, autocmds and decorations for the session, call `require("igneous").teardown()`; call `require("igneous").setup()` to enable the integration again.
 
-Phase 1 checks cover stock Neovim and synthetic coexistence fixtures. The owner's plugin stack has not been verified.
+Phase 1 checks cover stock Neovim and isolated fixtures for the owner's pinned plugin revisions. The tests use controlled configurations rather than loading the owner's live configuration.
 
 ## Manual note workflow
 1. Identify the intended workspace and document destination from the user or documented workspace configuration. Do not scan unrelated directories. If destination is ambiguous and writing would be unsafe, ask.

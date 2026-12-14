@@ -15,6 +15,9 @@ presentation loads when an eligible buffer is encountered. Eligibility
 requires an ordinary buffer (empty 'buftype') with a configured 'filetype'.
 There are no default mappings. Rendering works without a backend.
 
+Igneous styles list and quote markers in place, leaving those cells available
+to native conceal and to another plugin's virtual text.
+
 Igneous leaves buffers above 2,000 lines or 64 KiB of buffer text in source
 view to keep synchronous rendering work bounded. If the Markdown parser is
 missing, the buffer stays in source view; if only `markdown_inline` is

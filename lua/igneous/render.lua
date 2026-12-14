@@ -49,18 +49,15 @@ local function highlight(buf, node, group, priority)
   })
 end
 
--- These markers replace exactly one source cell; a wide glyph would cover
--- neighboring text or whitespace on terminals configured with double width.
-local function marker(buf, node, glyph, group)
+-- Highlight the marker cell without obscuring native overlays or conceal text.
+local function marker(buf, node, group)
   local row, col = node:start()
-  local opts = { end_row = row, end_col = col + 1, hl_group = group, priority = 90 }
-  if glyph then
-    opts.virt_text = { { glyph, group } }
-    opts.virt_text_pos = "overlay"
-    opts.virt_text_hide = true
-    opts.hl_mode = "combine"
-  end
-  api.nvim_buf_set_extmark(buf, namespace, row, col, opts)
+  api.nvim_buf_set_extmark(buf, namespace, row, col, {
+    end_row = row,
+    end_col = col + 1,
+    hl_group = group,
+    priority = 90,
+  })
 end
 
 local function reference_key(label)
@@ -89,7 +86,16 @@ function M.paint(buf)
     return
   end
 
-  local available, parser = pcall(vim.treesitter.get_parser, buf, "markdown")
+  -- Respect explicit filetype mappings away from Markdown. Parse a bounded
+  -- snapshot so rendering never replaces another integration's buffer parser.
+  local filetype = vim.bo[buf].filetype
+  local language = vim.treesitter.language.get_lang(filetype) or filetype
+  if language ~= filetype and language ~= "markdown" then
+    return
+  end
+
+  local source = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
+  local available, parser = pcall(vim.treesitter.get_string_parser, source, "markdown")
   if not available or not parser then
     return
   end
@@ -100,18 +106,16 @@ function M.paint(buf)
 
   block_query = block_query or parse_query("markdown", block_source)
   local definitions = {}
-  local bullet = vim.fn.strdisplaywidth("•") == 1 and "•" or nil
-  local quote_bar = vim.fn.strdisplaywidth("│") == 1 and "│" or nil
   for _, tree in ipairs(trees) do
-    for id, node in block_query:iter_captures(tree:root(), buf) do
+    for id, node in block_query:iter_captures(tree:root(), source) do
       local capture = block_query.captures[id]
       if capture == "definition" then
-        local text = vim.treesitter.get_node_text(node, buf)
+        local text = vim.treesitter.get_node_text(node, source)
         definitions[reference_key(text:sub(2, -2))] = true
       elseif capture == "bullet" then
-        marker(buf, node, bullet, "@markup.list")
+        marker(buf, node, "@markup.list")
       elseif capture == "quote_marker" then
-        marker(buf, node, quote_bar, "@punctuation.special")
+        marker(buf, node, "@punctuation.special")
       else
         -- Structural accents sit below default Tree-sitter syntax highlights.
         highlight(buf, node, "@" .. capture, 90)
@@ -127,14 +131,14 @@ function M.paint(buf)
   end
   inline_query = inline_query or parse_query("markdown_inline", inline_source)
   for _, tree in ipairs(inline:trees()) do
-    for id, node in inline_query:iter_captures(tree:root(), buf) do
+    for id, node in inline_query:iter_captures(tree:root(), source) do
       local capture = inline_query.captures[id]
       if capture == "reference" then
         local label = node:named_child(1)
         local text_node = node:named_child(0)
         if text_node then
-          local label_text = label and vim.treesitter.get_node_text(label, buf):sub(2, -2)
-            or vim.treesitter.get_node_text(text_node, buf)
+          local label_text = label and vim.treesitter.get_node_text(label, source):sub(2, -2)
+            or vim.treesitter.get_node_text(text_node, source)
           if definitions[reference_key(label_text)] then
             highlight(buf, text_node, "@markup.link.label", 100)
           end

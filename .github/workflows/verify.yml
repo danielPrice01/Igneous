@@ -58,3 +58,36 @@ jobs:
           VERIFY_RUST: ${{ matrix.tools.rust }}
           RUSTUP_TOOLCHAIN: ${{ matrix.tools.rust }}
           CARGO_NET_OFFLINE: 'true'
+      - name: Verify pinned owner plugins (macOS current)
+        if: runner.os == 'macOS' && matrix.tools.name == 'current'
+        shell: bash
+        run: |
+          export IGNEOUS_OWNER_REPOS="$RUNNER_TEMP/owner-repositories"
+          rg_archive="$RUNNER_TEMP/ripgrep-15.1.0-aarch64-apple-darwin.tar.gz"
+          curl --fail --silent --show-error --location \
+            https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-aarch64-apple-darwin.tar.gz \
+            --output "$rg_archive"
+          printf '%s  %s\n' '378e973289176ca0c6054054ee7f631a065874a352bf43f0fa60ef079b6ba715' \
+            "$rg_archive" | shasum -a 256 --check
+          tar -xzf "$rg_archive" -C "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/ripgrep-15.1.0-aarch64-apple-darwin:$PATH"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          root = Path(os.environ["IGNEOUS_OWNER_REPOS"])
+          root.mkdir()
+          for name, (repository, revision) in json.loads(
+              Path("tests/phase1/owner-pins.json").read_text(encoding="utf-8")
+          ).items():
+              checkout = root / name
+              subprocess.run(["git", "init", "-q", checkout], check=True)
+              subprocess.run(
+                  ["git", "-C", checkout, "fetch", "--quiet", "--depth=1",
+                   f"https://github.com/{repository}.git", revision],
+                  check=True, timeout=60,
+              )
+          PY
+          python scripts/verify.py owner

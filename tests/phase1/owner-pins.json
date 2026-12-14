@@ -1,0 +1,19 @@
+{
+  "Comment.nvim": ["numToStr/Comment.nvim", "e30b7f2008e52442154b66f7c519bfd2f1e32acb"],
+  "FloatingWindow": ["danielPrice01/FloatingWindow", "237b2bc7d826b7e8e1a86448224cbd3d24cd15d1"],
+  "bufferline.nvim": ["akinsho/bufferline.nvim", "655133c3b4c3e5e05ec549b9f8cc2894ac6f51b3"],
+  "flash.nvim": ["folke/flash.nvim", "fcea7ff883235d9024dc41e638f164a450c14ca2"],
+  "harpoon": ["ThePrimeagen/harpoon", "87b1a3506211538f460786c23f98ec63ad9af4e5"],
+  "home": ["danielPrice01/home", "805704a0ddfc7f2a165d96f6bdf42463a9d7bdd6"],
+  "lualine.nvim": ["nvim-lualine/lualine.nvim", "221ce6b2d999187044529f49da6554a92f740a96"],
+  "mini.surround": ["nvim-mini/mini.surround", "9fd5ebef2b34cc4ac3c0f1811a6726ea6d92fa91"],
+  "neo-tree.nvim": ["nvim-neo-tree/neo-tree.nvim", "ebd66767191714e008ce73b769518a763ff31bdc"],
+  "nui.nvim": ["MunifTanjim/nui.nvim", "de740991c12411b663994b2860f1a4fd0937c130"],
+  "nvim-lspconfig": ["neovim/nvim-lspconfig", "ed19590a3a9792901553c388d1aadafce012f80d"],
+  "nvim-treesitter": ["nvim-treesitter/nvim-treesitter", "4916d6592ede8c07973490d9322f187e07dfefac"],
+  "nvim-treesitter-context": ["nvim-treesitter/nvim-treesitter-context", "b311b30818951d01f7b4bf650521b868b3fece16"],
+  "nvim-web-devicons": ["nvim-tree/nvim-web-devicons", "dfbfaa967a6f7ec50789bead7ef87e336c1fa63c"],
+  "oil.nvim": ["stevearc/oil.nvim", "b73018b75affd13fa38e2fc94ef753b465f770d7"],
+  "plenary.nvim": ["nvim-lua/plenary.nvim", "74b06c6c75e4eeb3108ec01852001636d85a932b"],
+  "telescope.nvim": ["nvim-telescope/telescope.nvim", "7d324792b7943e4aa16ad007212e6acc6f9fe335"]
+}

@@ -70,7 +70,7 @@ Baseline: `3a90f65`, before integration of parallel Phase 0 work. Requirements r
 | F07 | M | 6 | Graph Export | C01 | Export stable graph JSON without editing sources; validate empty/cyclic fixtures and explicit output failure, check image output if supported. | Open |
 | G01 | E | 1 | Editor Lifecycle | P0 | Lazy Markdown/command activation, config validation, health and help; repeat setup/teardown, verify no unnecessary startup job or leaked options/mappings/resources. | Implemented; [local lifecycle, health and help evidence](phase-1.md) |
 | G02 | E | 4 | Picker | D01, D02, D03, C06, C09 | Documents/grep/labels/backlinks/related via optional Telescope and native fallback; compare selections, load orders and existing pickers. | Open |
-| G03 | E | 0–6 | Compatibility | P0 | Record versions and behavioral assertions for every §6 plugin, stock and representative combinations, headless plus attached UI. See staged matrix in plan. | [Stock and synthetic coexistence verified locally](compatibility.md); owner lockfile/config and exact FloatingWindow/home identities unavailable |
+| G03 | E | 0–6 | Compatibility | P0 | Record versions and behavioral assertions for every §6 plugin, stock and representative combinations, headless plus attached UI. See staged matrix in plan. | [Phase 1 stock and pinned owner fixtures passed locally](compatibility.md); later feature-specific checks remain open |
 | G04 | H | 2–6 | Automation CLI | F01 | Exercise real agent JSON workflows from initial validation/tag/metadata/index operations through related and duplicate detection; stable errors, explicit writes only. | Open: later slices require C09 and E05 |
 | G05 | H | 0–6 | Skill Steward | P0 | Reconcile portable skill and examples with actual schemas, definitions and recursive help; test isolated examples, all flags/aliases/defaults and side effects at each phase gate. | [Phase 0 update and review](phase-0.md); future phase gates and research workflow open |
 | G06 | H | 4 | Configuration | B01, G01 | Apply same workspace/precedence semantics across editor, CLI and TUI; test conflicting layers, unknown keys and invalid values without mutating user config. | Open |
@@ -86,7 +86,7 @@ For each accepted slice append ID, changed paths, candidate revision, baseline/r
 | Phase | Integrated candidate and suite | Skill update and independent verification | Closure |
 | --- | --- | --- | --- |
 | 0 | [Both macOS lanes passed; owner approved progression](phase-0.md#integrated-evidence-and-progression-decision) | Verified by Independent Phase 0 reviewer: [review](phase-0.md#independent-phase-0-skill-and-candidate-review) | Closed |
-| 1 | [Integrated editor and local evidence](phase-1.md); hosted matrix pending | Verified by Independent Phase 1 skill reviewer: [review](phase-1.md#independent-skill-exercise) | Open |
+| 1 | [Follow-up regressions and pinned owner fixtures pass locally](phase-1.md#owner-stack-follow-up); hosted candidate pending | Verified by Independent Phase 1 reviewer: [review](phase-1.md#owner-stack-follow-up) | Open |
 | 2 | Pending workspace, protocol and initial executable fixtures | Pending CLI inventory drift test and examples | Open |
 | 3 | Pending graph, TUI and handoff checks; terminal/tmux capabilities unverified | Pending interactive syntax and examples | Open |
 | 4 | Pending search and picker parity | Pending complete search/config inventory | Open |

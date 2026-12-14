@@ -18,12 +18,17 @@ third-party Neovim plugin is needed. Child processes have a two-minute timeout.
 | `ledger [FEATURE_ID]` | Run the ledger test suite, then validate the planning ledger, optionally for one feature (e.g. `python scripts/verify.py ledger A01`). |
 | `editor [FEATURE_ID]` | Run the isolated Phase 1 headless editor tests; choose `G01`, `A01`, `A02`, or `G03` to run one feature. |
 | `lua` | Run StyLua, Luacheck and LuaLS against the editor code and test fixtures, using the pinned Neovim 0.10.0 definitions in both lanes. |
+| `owner [PROFILE]` | Run the pinned owner-plugin compatibility fixtures. Set `IGNEOUS_OWNER_REPOS` to an absolute directory containing the Git repositories named by `tests/phase1/owner-pins.json`. Profiles are `navigation`, `editing`, `presentation`, and `combined`. Telescope needs ripgrep on `PATH`. This selector is separate from `all`. |
 
 Exit codes: **0** passed, **1** a check failed (including a missing tool), **2**
 command syntax error. Neovim runs with no init, plugins, swap or ShaDa and
 temporary XDG homes. The Rust executable and Neovim scratch data live outside
 the source tree. `VERIFY_NVIM` and `VERIFY_RUST` optionally assert exact
 version numbers (e.g. `0.10.0`); otherwise the floor and capability tests apply.
+
+The owner selector exports only the pinned commits into a temporary runtime,
+sets temporary Neovim state and home directories, and does not load a live
+Neovim config. Hosted CI provisions and runs it on the current macOS lane.
 
 When adding or renaming a Vim help topic, regenerate `doc/tags` from the
 repository root with `nvim --headless -u NONE -i NONE -n -c 'helptags doc' -c 'qa'`.

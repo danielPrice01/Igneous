@@ -40,8 +40,12 @@ local function refresh(current)
       local tick = api.nvim_buf_get_changedtick(buf)
       if current.painted[buf] ~= tick then
         current.painted[buf] = tick
-        if not pcall(current.render.paint, buf) then
+        local ok, err = pcall(current.render.paint, buf)
+        if not ok then
           clear(current, buf)
+          if current.on_error then
+            current.on_error(err)
+          end
         end
       end
     end
@@ -61,12 +65,13 @@ local function queue_refresh(current)
   end)
 end
 
-local function start()
+local function start(on_error)
   local current = {
     attached = {},
     painted = {},
     pending = false,
     render = require("igneous.render"),
+    on_error = on_error,
     autocmds = {},
   }
 
@@ -76,7 +81,7 @@ local function start()
   end
 
   -- TextChanged does not cover API edits in an unfocused split. Drop that
-  -- buffer's stale overlays before drawing it and repaint outside redraw.
+  -- buffer's stale highlights before drawing it and repaint outside redraw.
   api.nvim_set_decoration_provider(redraw_namespace, {
     on_win = function(_, _, buf)
       local tick = current.painted[buf]
@@ -96,13 +101,6 @@ local function start()
       else
         clear_all(current)
       end
-    end,
-  })
-  watch("OptionSet", {
-    pattern = "ambiwidth",
-    callback = function()
-      clear_all(current)
-      queue_refresh(current)
     end,
   })
   watch({ "BufEnter", "BufWinEnter", "BufWinLeave", "WinNew", "WinClosed", "TabEnter" }, {
@@ -146,12 +144,13 @@ end
 
 ---Track an eligible buffer. Repeated calls preserve its toggle state.
 ---@param buf integer Buffer handle (0 for the current buffer).
-function M.attach(buf)
+---@param on_error? fun(err: any) Handler for paint failures in a new session.
+function M.attach(buf, on_error)
   buf = resolve(buf)
   if not api.nvim_buf_is_valid(buf) then
     return
   end
-  session = session or start()
+  session = session or start(on_error)
   if session.attached[buf] == nil then
     session.attached[buf] = true
     queue_refresh(session)

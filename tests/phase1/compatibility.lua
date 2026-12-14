@@ -8,6 +8,9 @@ local source = {
   "fold end",
   "",
   "- Bullet",
+  "- Decorated list",
+  "",
+  "> Decorated quote",
 }
 local register_text = "A!<Esc>"
 local foreign_namespace = api.nvim_create_namespace("phase1-fixture-foreign")
@@ -32,6 +35,19 @@ end
 
 local function setup()
   require("igneous").setup()
+end
+
+function fixture.add_same_cell_decorations()
+  api.nvim_buf_set_extmark(buffer, foreign_namespace, 7, 0, {
+    virt_text = { { "X", "Comment" } },
+    virt_text_pos = "overlay",
+    priority = 80,
+  })
+  api.nvim_buf_set_extmark(buffer, foreign_namespace, 9, 0, {
+    end_col = 1,
+    conceal = "Y",
+    priority = 80,
+  })
 end
 
 function fixture.prepare(root, path, order)
@@ -72,6 +88,9 @@ function fixture.prepare(root, path, order)
     api.nvim_win_call(windows[2], function()
       vim.cmd("4,5fold")
     end)
+    if order ~= "project-first" then
+      fixture.add_same_cell_decorations()
+    end
   end
 
   if order == "fixture-first" then
@@ -171,30 +190,52 @@ function fixture.line_cells(line, width)
   return result
 end
 
+function fixture.same_cell_decorations()
+  -- Level 2 shows an explicit conceal character; level 3 would suppress it.
+  vim.wo[windows[1]].conceallevel = 2
+  local cells = { fixture.line_cells(8, 1), fixture.line_cells(10, 1) }
+  vim.wo[windows[1]].conceallevel = 3
+  return cells
+end
+
+function fixture.marker_attrs()
+  vim.cmd.redraw()
+  local attrs = {}
+  for _, win in ipairs(windows) do
+    local pos = vim.fn.screenpos(win, 7, 1)
+    attrs[#attrs + 1] = vim.fn.screenattr(pos.row, pos.col)
+  end
+  return attrs
+end
+
 function fixture.check_inactive_edit()
   local focused = api.nvim_get_current_win()
   local inactive = focused == windows[1] and windows[2] or windows[1]
   local other = api.nvim_create_buf(true, false)
   api.nvim_buf_set_lines(other, 0, -1, false, { "- Bullet" })
-  vim.bo[other].filetype = "markdown"
   api.nvim_win_set_buf(inactive, other)
   local function cell_at(col)
     vim.cmd.redraw()
     local cell = vim.fn.screenpos(inactive, 1, col)
-    return vim.fn.screenstring(cell.row, cell.col)
+    return vim.fn.screenstring(cell.row, cell.col), vim.fn.screenattr(cell.row, cell.col)
   end
+  local _, source_attr = cell_at(1)
+  vim.bo[other].filetype = "markdown"
+  vim.treesitter.stop(other)
   assert(
     vim.wait(500, function()
-      return cell_at(1) == "•"
+      local char, attr = cell_at(1)
+      return char == "-" and attr ~= source_attr
     end),
     "inactive split did not render its list"
   )
   api.nvim_buf_set_text(other, 0, 0, 0, 1, { "x" })
   assert(
     vim.wait(500, function()
-      return cell_at(1) == "x" and cell_at(2) == " " and cell_at(3) == "B"
+      local char, attr = cell_at(1)
+      return char == "x" and attr == source_attr and cell_at(2) == " " and cell_at(3) == "B"
     end),
-    "API edit in an inactive split left a stale list overlay"
+    "API edit in an inactive split left a stale list highlight"
   )
   equal(focused, api.nvim_get_current_win(), "editing an inactive split preserves focus")
   api.nvim_win_set_buf(inactive, buffer)
@@ -208,7 +249,7 @@ end
 local filename = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p")
 local root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(filename)))
 
-local function run(path, order, ui, baseline_cells)
+local function run(path, order, ui, baseline_cells, foreign_markers)
   local channel = vim.fn.jobstart({
     vim.v.progpath,
     "--headless",
@@ -259,17 +300,40 @@ local function run(path, order, ui, baseline_cells)
       filename
     )
     call("prepare", root, path, order)
+    if order == "project-first" then
+      -- Wait for the first paint so these are live additions to a rendered buffer.
+      eval([[
+        local namespace = vim.api.nvim_create_namespace("igneous.render")
+        assert(vim.wait(500, function()
+          return #vim.api.nvim_buf_get_extmarks(0, namespace, 0, -1, { limit = 1 }) > 0
+        end), "Igneous did not paint before adding foreign decorations")
+      ]])
+      call("add_same_cell_decorations")
+    end
     local project_enabled = order ~= "stock-baseline" and order ~= "foreign-baseline"
     local coexistence = order ~= "stock-baseline" and order ~= "stock"
     local normal_cells
+    local normal_attrs, source_attrs
+    local marker_cells
     if ui then
+      if coexistence then
+        marker_cells = call("same_cell_decorations")
+        equal(foreign_markers or { { "X", "X" }, { "Y", ">" } }, marker_cells, "visible same-cell decorations")
+      end
+      -- Recent stock Markdown ftplugins also apply @markup.list.
+      eval("vim.treesitter.stop()")
       normal_cells = call("line_cells", 7, 10)
       for win, line in ipairs(normal_cells) do
         assert(line:find("Bullet", 1, true), "list item is not readable in split " .. win)
-        if baseline_cells then
-          assert(line ~= baseline_cells[win], "normal mode did not render the list marker in split " .. win)
-        else
-          equal("-", line:sub(1, 1), "baseline source marker in split " .. win)
+        equal("-", line:sub(1, 1), "source marker in split " .. win)
+      end
+      normal_attrs = call("marker_attrs")
+      if project_enabled then
+        eval("vim.cmd.IgneousToggle()")
+        source_attrs = call("marker_attrs")
+        eval("vim.cmd.IgneousToggle()")
+        for win, attr in ipairs(normal_attrs) do
+          assert(attr ~= source_attrs[win], "normal mode did not highlight the list marker in split " .. win)
         end
       end
       if coexistence then
@@ -293,10 +357,12 @@ local function run(path, order, ui, baseline_cells)
       call("check_passive")
       if ui then
         equal(baseline_cells or normal_cells, call("line_cells", 7, 10), "source shown in mode " .. mode[1])
+        equal(source_attrs or normal_attrs, call("marker_attrs"), "source marker attribute in mode " .. mode[1])
       end
       input("<Esc>", "n")
       if ui then
         equal(normal_cells, call("line_cells", 7, 10), "Normal display restored after mode " .. mode[1])
+        equal(normal_attrs, call("marker_attrs"), "Normal marker attribute restored after mode " .. mode[1])
       end
     end
     if ui and project_enabled then
@@ -313,8 +379,12 @@ local function run(path, order, ui, baseline_cells)
     end
     if ui then
       equal(baseline_cells or normal_cells, call("line_cells", 7, 10), "source after teardown in both splits")
+      equal(source_attrs or normal_attrs, call("marker_attrs"), "source marker attribute after teardown")
+      if coexistence then
+        equal(foreign_markers or marker_cells, call("same_cell_decorations"), "same-cell decorations after teardown")
+      end
     end
-    return normal_cells
+    return { normal_cells, marker_cells }
   end, debug.traceback)
   vim.fn.jobstop(channel)
   vim.fn.jobwait({ channel }, 2000)
@@ -322,7 +392,7 @@ local function run(path, order, ui, baseline_cells)
     error(order .. ": " .. cells, 0)
   end
   print("G03 " .. order .. (ui and " (attached UI)" or " (headless)") .. " passed")
-  return cells
+  return cells[1], cells[2]
 end
 
 local path = vim.fn.tempname() .. " fixture.md"
@@ -331,11 +401,11 @@ local baseline_only = vim.tbl_contains(arg or {}, "baseline")
 local ok, failure = xpcall(function()
   equal(0, vim.fn.writefile(source, path), "write temporary Markdown fixture")
   local stock_cells = run(path, "stock-baseline", ui)
-  local foreign_cells = run(path, "foreign-baseline", ui)
+  local foreign_cells, foreign_markers = run(path, "foreign-baseline", ui)
   if not baseline_only then
     run(path, "stock", ui, stock_cells)
-    run(path, "fixture-first", ui, foreign_cells)
-    run(path, "project-first", ui, foreign_cells)
+    run(path, "fixture-first", ui, foreign_cells, foreign_markers)
+    run(path, "project-first", ui, foreign_cells, foreign_markers)
   end
   equal(source, vim.fn.readfile(path), "fixture file on disk")
 end, debug.traceback)

@@ -7,6 +7,10 @@ local command_description = "Toggle Igneous rendering in the current Markdown bu
 local config, autocmds, presentation, last_error, registered_command
 local attached = {}
 
+local function record_error(err)
+  last_error = tostring(err)
+end
+
 local function validate(opts)
   if opts ~= nil and type(opts) ~= "table" then
     error("igneous.setup: expected an options table", 3)
@@ -44,7 +48,7 @@ local function detach(buf)
     attached[buf] = nil
     local ok, err = pcall(presentation.detach, buf)
     if not ok then
-      last_error = tostring(err)
+      record_error(err)
     end
   end
 end
@@ -55,7 +59,7 @@ local function reconcile(buf)
   elseif not attached[buf] then
     local ok, err = pcall(function()
       presentation = presentation or require("igneous.presentation")
-      presentation.attach(buf)
+      presentation.attach(buf, record_error)
     end)
     if ok then
       attached[buf] = true
@@ -63,7 +67,7 @@ local function reconcile(buf)
       if presentation then
         pcall(presentation.detach, buf)
       end
-      last_error = tostring(err)
+      record_error(err)
     end
   end
 end
@@ -81,7 +85,7 @@ local function toggle()
   local ok, err = pcall(presentation.toggle, buf)
   if not ok then
     detach(buf)
-    last_error = tostring(err)
+    record_error(err)
     vim.notify("Igneous: rendering could not be toggled; see :checkhealth igneous", vim.log.levels.WARN)
   end
 end
@@ -159,7 +163,7 @@ function M.teardown()
     local ok, err = pcall(presentation.teardown)
     presentation = nil
     if not ok then
-      last_error = tostring(err)
+      record_error(err)
     end
   end
 end
@@ -169,7 +173,7 @@ function M._bootstrap()
   if not config and vim.fn.has("nvim-0.10") == 1 then
     local ok, err = pcall(M.setup)
     if not ok then
-      last_error = tostring(err)
+      record_error(err)
     end
   end
 end

@@ -108,3 +108,42 @@ runtime globbing selected the installed parser instead of the invalid test
 library. The fixture now passes that library's explicit path to Neovim's
 real loader, so it tests the health diagnostic independently of discovery
 order.
+
+All six jobs passed in the
+[final hosted run](https://github.com/danielPrice01/Igneous/actions/runs/49142641940)
+for `48bfe15`, including stock and synthetic compatibility. The first
+independent skill review passed for that revision.
+
+## Owner-stack follow-up
+
+Phase 1 remains open. The owner flagged the compatibility gap, and the local
+lockfile identified the exact installed plugins, including `FloatingWindow`
+and `home`. The follow-up compares those pinned revisions in isolated
+Neovim processes. It also checks foreign decorations on the same cells,
+parser identity when a different Tree-sitter language is active, diagnostics
+for render failures, and byte preservation through native reload.
+
+- The attached grid reproduced same-cell overlap: Igneous's list and quote
+  glyphs hid a foreign overlay and conceal character. The markers now use
+  highlighting in place; both setup orders preserve the foreign cells.
+- The parser ownership test reproduced replacement of a native parser when
+  another integration explicitly started it on the buffer. Rendering now
+  parses a bounded snapshot without replacing Neovim's active parser.
+- The lifecycle fault test injected an invalid inline query after painting
+  block marks. It previously reported no rendering problem; health now
+  reports the error, partial marks are removed, and the next successful
+  paint recovers without touching other decorations.
+- The native reload fixture swaps a CRLF file with no final newline by
+  same-directory rename. `:checktime` removes the old highlights and
+  paints the new heading; both mode changes and teardown preserve exact
+  file bytes.
+- The [pinned owner profiles](compatibility.md#phase-1-pinned-owner-fixtures)
+  ran with the published Git objects and temporary home and XDG directories.
+  The current macOS hosted lane provisions these same objects before the
+  offline owner checks.
+
+The independent follow-up review confirmed the skill still matches the public
+help and empty CLI inventory. The reviewer reran A01 and the G03 attached-UI
+fixture on both versions and confirmed parser ownership and preservation of
+same-cell foreign decorations. The complete verifier passed locally on both
+macOS toolchain lanes.

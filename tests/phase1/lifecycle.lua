@@ -276,6 +276,84 @@ igneous.setup()
 eq(nil, next(attached))
 igneous.teardown()
 vim.opt.runtimepath:prepend(root)
+
+do
+  vim.cmd.enew()
+  local buf = api.nvim_get_current_buf()
+  local lines = { "# Heading with *emphasis*" }
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  api.nvim_set_option_value("filetype", "markdown", { buf = buf })
+  local render_ns = api.nvim_create_namespace("igneous.render")
+  local foreign = api.nvim_buf_set_extmark(buf, foreign_ns, 0, 0, {})
+
+  local get_parser, parse_query = vim.treesitter.get_string_parser, vim.treesitter.query.parse
+  local missing, parser_requested, fail_query = true, false, true
+  local invalid_node = "igneous_nonexistent_query_node"
+  local partial_marks
+  rawset(vim.treesitter, "get_string_parser", function(text, lang, opts)
+    if lang == "markdown" then
+      parser_requested = true
+      if missing then
+        return nil, "test parser unavailable"
+      end
+    end
+    return get_parser(text, lang, opts)
+  end)
+  rawset(vim.treesitter.query, "parse", function(lang, query)
+    -- Leave Neovim's runtime queries alone so painting reaches the inline renderer.
+    if fail_query and lang == "markdown_inline" and query:find("(emphasis) @markup.italic", 1, true) then
+      partial_marks = #api.nvim_buf_get_extmarks(buf, render_ns, 0, -1, {})
+      query = query .. "\n(" .. invalid_node .. ") @invalid"
+    end
+    return parse_query(lang, query)
+  end)
+
+  igneous.setup()
+  assert(
+    vim.wait(1000, function()
+      return parser_requested
+    end),
+    "renderer did not attempt to get the Markdown parser"
+  )
+  eq(0, #api.nvim_buf_get_extmarks(buf, render_ns, 0, -1, {}))
+  local _, _, last_error = igneous._status()
+  eq(nil, last_error)
+
+  missing = false
+  vim.cmd.IgneousToggle()
+  vim.cmd.IgneousToggle()
+  assert(
+    vim.wait(1000, function()
+      return partial_marks ~= nil
+    end),
+    "renderer did not attempt to compile its inline query"
+  )
+  assert(partial_marks > 0, "query failure did not occur after block painting")
+  eq(0, #api.nvim_buf_get_extmarks(buf, render_ns, 0, -1, {}))
+  eq({ 0, 0 }, api.nvim_buf_get_extmark_by_id(buf, foreign_ns, foreign, {}))
+  eq(lines, api.nvim_buf_get_lines(buf, 0, -1, false))
+  local failure_report = read_health()
+  verify(
+    failure_report:find("Latest Igneous error:", 1, true) and failure_report:find(invalid_node, 1, true),
+    failure_report
+  )
+
+  fail_query = false
+  rawset(vim.treesitter, "get_string_parser", get_parser)
+  rawset(vim.treesitter.query, "parse", parse_query)
+  api.nvim_set_current_buf(buf)
+  vim.cmd.IgneousToggle()
+  vim.cmd.IgneousToggle()
+  assert(
+    vim.wait(1000, function()
+      return #api.nvim_buf_get_extmarks(buf, render_ns, 0, -1, {}) > 0
+    end),
+    "renderer did not recover after the query compiled"
+  )
+  igneous.teardown()
+  api.nvim_buf_delete(buf, { force = true })
+end
+
 package.loaded["igneous.presentation"] = presentation
 
 local help = api.nvim_get_runtime_file("doc/igneous.txt", false)[1]
