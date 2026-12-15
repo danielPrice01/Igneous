@@ -243,6 +243,51 @@ fn graph_response_over_the_frame_limit_is_a_structured_error() {
 }
 
 #[test]
+fn graph_filters_retain_only_edges_between_matching_notes() {
+    let mut backend = Backend::start();
+    for (path, source) in [
+        (
+            "a.md",
+            "---\ntags: [paper, systems]\n---\n[b](b.md) [c](c.md)",
+        ),
+        (
+            "b.md",
+            "---\ntags: [paper, systems, archived]\n---\n[a](a.md)",
+        ),
+        ("c.md", "---\ntags: [paper, architecture]\n---\n[a](a.md)"),
+        ("d.md", "---\ntags: [paper, systems]\n---\n# Isolated"),
+    ] {
+        fs::write(backend.root.join(path), source).unwrap();
+    }
+    backend.send(backend.init(&[1]));
+    assert_eq!(backend.reply()["result"]["version"], 1);
+    assert_eq!(
+        backend.call(2, "workspace/refresh", json!({}))["result"]["documents"],
+        4
+    );
+    assert_eq!(
+        backend.call(
+            3,
+            "workspace/graph",
+            json!({"all":["paper"],"any":["systems","architecture"],"exclude":["archived"]})
+        )["result"],
+        json!({"nodes":["a.md","c.md","d.md"],"edges":[{"from":"a.md","to":"c.md"},{"from":"c.md","to":"a.md"}]})
+    );
+    assert_eq!(
+        backend.call(4, "workspace/graph", json!({"all":["missing"]}))["result"],
+        json!({"nodes":[],"edges":[]})
+    );
+    assert_eq!(
+        backend.call(5, "workspace/graph", json!({"any":[" x "]}))["error"]["code"],
+        -32602
+    );
+    assert_eq!(
+        backend.call(6, "workspace/graph", json!({}))["result"]["nodes"],
+        json!(["a.md", "b.md", "c.md", "d.md"])
+    );
+}
+
+#[test]
 fn live_snapshot_reconciles_changes_and_keeps_the_last_good_revision() {
     let mut backend = Backend::start();
     let root = backend.root.join("notes");

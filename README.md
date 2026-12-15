@@ -23,7 +23,8 @@ To enable `:IgneousRefresh`, put `igneous-backend` on `PATH` or set the
 demand. `:IgneousTags` edits the current note's labels in one undo step;
 it uses `igneous` on `PATH` or the configured `cli` executable.
 `:IgneousGraph` uses the backend to show the workspace's directed links
-in a read-only split; use `:IgneousGraph ascii` for ASCII arrows.
+in a read-only split; use `:IgneousGraph ascii` for ASCII arrows and an
+optional JSON object to filter by labels.
 
 Run `python3 scripts/verify.py` (`python scripts/verify.py` on Windows) for
 the offline checks. See [verification](docs/verification.md) for the required

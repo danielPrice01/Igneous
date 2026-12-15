@@ -157,10 +157,10 @@ impl<W: Write> Session<W> {
         }
         match method {
             "initialize" => self.error(Some(id), -32002, "already initialized")?,
-            "workspace/graph" | "workspace/refresh" | "shutdown" if !params.is_empty() => {
+            "workspace/refresh" | "shutdown" if !params.is_empty() => {
                 self.error(Some(id), -32602, "expected empty params")?;
             }
-            "workspace/graph" => self.graph(id)?,
+            "workspace/graph" => self.graph(id, params)?,
             "workspace/refresh" => self.enqueue(id, Work::Refresh)?,
             "workspace/watch" => {
                 if let Some(paths) = watch_paths(params) {
@@ -230,7 +230,28 @@ impl<W: Write> Session<W> {
         Ok(true)
     }
 
-    fn graph(&mut self, id: u32) -> io::Result<()> {
+    fn graph(&mut self, id: u32, params: &serde_json::Map<String, Value>) -> io::Result<()> {
+        let (Some(all), Some(any), Some(exclude)) = (
+            graph_labels(params.get("all")),
+            graph_labels(params.get("any")),
+            graph_labels(params.get("exclude")),
+        ) else {
+            return self.error(
+                Some(id),
+                -32602,
+                "graph filters must be arrays of nonempty labels without surrounding whitespace",
+            );
+        };
+        if params
+            .keys()
+            .any(|key| !matches!(key.as_str(), "all" | "any" | "exclude"))
+        {
+            return self.error(
+                Some(id),
+                -32602,
+                "expected only all, any or exclude graph filters",
+            );
+        }
         let live = self.watcher.as_ref().map(|watcher| watcher.snapshot());
         let Some(snapshot) = live.as_deref().or(self.snapshot.as_deref()) else {
             return self.error(
@@ -239,7 +260,14 @@ impl<W: Write> Session<W> {
                 "no workspace snapshot; watch or refresh first",
             );
         };
-        let graph = Graph::from_index(snapshot);
+        let graph = Graph::filtered(
+            snapshot,
+            Filter {
+                all: &all,
+                any: &any,
+                exclude: &exclude,
+            },
+        );
         let nodes: Vec<_> = graph.nodes.iter().map(|document| &document.path).collect();
         let edges: Vec<_> = graph
             .edges
@@ -405,6 +433,21 @@ fn check_refresh_reads(index: Arc<Index>) -> io::Result<Arc<Index>> {
         )));
     }
     Ok(index)
+}
+
+fn graph_labels(value: Option<&Value>) -> Option<Vec<&str>> {
+    let Some(value) = value else {
+        return Some(Vec::new());
+    };
+    value
+        .as_array()?
+        .iter()
+        .map(|label| {
+            label
+                .as_str()
+                .filter(|label| !label.is_empty() && label.trim() == *label)
+        })
+        .collect()
 }
 
 fn watch_paths(params: &serde_json::Map<String, Value>) -> Option<Vec<String>> {

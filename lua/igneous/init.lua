@@ -144,19 +144,19 @@ local function show_graph(request)
     report_backend_error("workspace graphs are disabled")
     return
   end
-  local mode = request.args == "" and "unicode" or request.args
-  if mode ~= "unicode" and mode ~= "ascii" then
-    report_backend_error("expected :IgneousGraph [unicode|ascii]")
+  graph_view = graph_view or require("igneous.graph")
+  local mode, filters = graph_view.options(request.args)
+  if not mode then
+    report_backend_error(filters)
     return
   end
   backend = backend or require("igneous.backend")
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-  backend.graph(config.backend, vim.fn.getcwd(), function(graph, err)
+  backend.graph(config.backend, vim.fn.getcwd(), filters, function(graph, err)
     if err then
       report_backend_error(err)
     elseif api.nvim_get_current_win() == win and api.nvim_get_current_buf() == buf then
       -- Avoid changing focus if the user navigated while the graph was loading.
-      graph_view = graph_view or require("igneous.graph")
       local _, open_error = graph_view.open(graph, mode, win)
       if open_error then
         report_backend_error(open_error)
@@ -194,8 +194,11 @@ function M.setup(opts)
     })
     api.nvim_create_user_command(graph_command, show_graph, {
       desc = "Open the workspace graph in a read-only split",
-      nargs = "?",
-      complete = function(lead)
+      nargs = "*",
+      complete = function(lead, command_line, cursor)
+        if command_line:sub(1, cursor):match("^%s*%S+%s+%S+%s") then
+          return {}
+        end
         return vim.tbl_filter(function(mode)
           return vim.startswith(mode, lead)
         end, { "unicode", "ascii" })

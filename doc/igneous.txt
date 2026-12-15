@@ -67,13 +67,21 @@ COMMANDS                                                    *igneous-commands*
                         remove comments, are refused.
 
                                                                  *:IgneousGraph*
-:IgneousGraph [MODE]     Refresh the working-directory workspace and open
+:IgneousGraph [MODE] [FILTERS_JSON]
+                        Refresh the working-directory workspace and open
                         its graph in a read-only split below the current
                         window. MODE is `unicode` (default) or `ascii`.
                         All indexed notes appear, including isolated notes.
                         Arrows point from a note to its resolved targets.
                         Requires a graph-capable backend. Close the split
                         with `:close`.
+                        Optional JSON filters combine `all` (require every),
+                        `any` (require at least one if supplied), and
+                        `exclude` (reject every matching note). Edges remain
+                        only when both endpoints match. Omit filters to clear.
+                        Example: >
+                          :IgneousGraph ascii {"all":["systems"],"exclude":["archived"]}
+<
 
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.

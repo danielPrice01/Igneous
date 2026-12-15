@@ -2,6 +2,34 @@ local api = vim.api
 local M = {}
 local views = {}
 
+function M.options(args)
+  local mode, raw = "unicode", vim.trim(args)
+  if raw ~= "" and raw:sub(1, 1) ~= "{" then
+    mode, raw = raw:match("^(%S+)%s*(.*)$")
+  end
+  if mode ~= "unicode" and mode ~= "ascii" then
+    return nil, "expected :IgneousGraph [unicode|ascii] [FILTERS_JSON]"
+  end
+  if raw == "" then
+    return mode, vim.empty_dict()
+  end
+  local ok, filters = pcall(vim.json.decode, raw)
+  if not ok or raw:sub(1, 1) ~= "{" or type(filters) ~= "table" then
+    return nil, "expected a JSON object with all, any or exclude label arrays"
+  end
+  for key, labels in pairs(filters) do
+    if (key ~= "all" and key ~= "any" and key ~= "exclude") or not vim.islist(labels) then
+      return nil, "expected a JSON object with all, any or exclude label arrays"
+    end
+    for _, label in ipairs(labels) do
+      if type(label) ~= "string" or label == "" or vim.trim(label) ~= label then
+        return nil, "graph filters require nonempty labels without surrounding whitespace"
+      end
+    end
+  end
+  return mode, filters
+end
+
 local function destroy(buf, win)
   if win and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
     pcall(api.nvim_win_close, win, true)

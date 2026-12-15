@@ -3,9 +3,9 @@ vim.opt.runtimepath:prepend(repository)
 local api = vim.api
 local igneous = require("igneous")
 
-vim.fn.writefile({ "# A", "", "[to B](b.md) [again](b.md)" }, "a.md")
-vim.fn.writefile({ "# B", "", "[to A](a.md)" }, "b.md")
-vim.fn.writefile({ "# Isolated" }, "風.md")
+vim.fn.writefile({ "---", "tags: [paper, systems]", "---", "# A", "", "[to B](b.md) [again](b.md)" }, "a.md")
+vim.fn.writefile({ "---", "tags: [paper, archived]", "---", "# B", "", "[to A](a.md)" }, "b.md")
+vim.fn.writefile({ "---", "tags: [paper, systems]", "---", "# Isolated" }, "風.md")
 vim.cmd.edit("a.md")
 local source_window = api.nvim_get_current_win()
 local source = api.nvim_get_current_buf()
@@ -70,6 +70,34 @@ assert(reentered, "Graph teardown did not exercise BufWinLeave")
 assert(vim.fn.exists(":IgneousGraph") == 0)
 assert(not api.nvim_buf_is_valid(buf) and not api.nvim_win_is_valid(window))
 assert(api.nvim_get_current_win() == source_window)
+
+igneous.setup({ backend = executable })
+vim.cmd([=[IgneousGraph ascii {"all":["paper"],"any":["systems"],"exclude":["archived"]}]=])
+assert(
+  vim.wait(5000, function()
+    return vim.bo.filetype == "igneous-graph"
+  end),
+  "Filtered graph did not open"
+)
+assert(vim.deep_equal(api.nvim_buf_get_lines(0, 0, -1, false), {
+  "Igneous graph (2 notes, 0 links)",
+  "",
+  "a.md",
+  "  (no outgoing links)",
+  "風.md",
+  "  (no outgoing links)",
+}))
+vim.cmd.close()
+vim.cmd([=[IgneousGraph {"all":["missing"]}]=])
+assert(vim.wait(5000, function()
+  return vim.bo.filetype == "igneous-graph"
+end))
+assert(
+  vim.deep_equal(api.nvim_buf_get_lines(0, 0, -1, false), { "Igneous graph (0 notes, 0 links)", "", "(no notes)" })
+)
+vim.cmd.close()
+graph(nil, "→", true) -- Omission clears all filters.
+igneous.teardown()
 
 igneous.setup({ backend = executable })
 local interrupted

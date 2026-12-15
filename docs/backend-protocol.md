@@ -43,13 +43,18 @@ reports a failed scan while retaining the last successful snapshot. The
 worker waits 500 ms between full scans; this is an idle interval and not
 a detection deadline. No unsolicited messages are sent to the editor.
 
-`workspace/graph`, when advertised, accepts `{}` and returns
+`workspace/graph`, when advertised, accepts `{}` or an object with optional
+`all`, `any`, and `exclude` arrays of exact label strings, and returns
 `{nodes:[path,...],edges:[{from,to},...]}` for the most recent committed
 workspace snapshot. It does not scan or modify files. With no snapshot yet,
 it returns `-32002`; an oversized result returns `-32005`. Paths are exact
 workspace-relative identifiers. Nodes include isolated notes and are sorted
 by bytewise UTF-8 path. Edges are distinct directed pairs, sorted by source
 then target, for resolved explicit links only.
+Filtering requires every label in `all`, at least one in a nonempty `any`,
+and none in `exclude`. Keep an edge only if both endpoints match. Omitted
+or empty arrays impose no restriction; a graph with no matches has empty
+node and edge arrays. Unsupported fields or invalid arrays return `-32602`.
 
 `shutdown` stops acceptance of work, cancels outstanding requests, sends their terminal replies before its own reply, flushes and exits. On stdin EOF terminate without waiting for more data. On disconnect, the client fails pending requests, discards partial frames and never matches an old reply against a restarted child.
 

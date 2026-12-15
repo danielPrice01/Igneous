@@ -304,7 +304,7 @@ function M.refresh(executable, root, done, on_background_error)
 end
 
 --- Refresh and query the graph through the active workspace backend.
-function M.graph(executable, root, done, on_background_error)
+function M.graph(executable, root, filters, done, on_background_error)
   M.refresh(executable, root, function(_, err)
     if err then
       done(nil, err)
@@ -318,7 +318,7 @@ function M.graph(executable, root, done, on_background_error)
     state.graph_done = done
     close(state.poll)
     state.poll = nil
-    send(state, "workspace/graph", vim.empty_dict())
+    send(state, "workspace/graph", filters)
   end, on_background_error)
 end
 
