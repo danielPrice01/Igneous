@@ -56,6 +56,12 @@ and none in `exclude`. Keep an edge only if both endpoints match. Omitted
 or empty arrays impose no restriction; a graph with no matches has empty
 node and edge arrays. Unsupported fields or invalid arrays return `-32602`.
 
+If `initialize` advertises `capabilities.graph_labels: true`, the graph
+request also accepts an optional boolean `include_labels`. When true,
+`labels` maps each retained labeled path to its first tag in bytewise UTF-8
+order. Unlabeled paths are omitted. Omitting the flag or passing false
+preserves the original response with no `labels` field.
+
 `shutdown` stops acceptance of work, cancels outstanding requests, sends their terminal replies before its own reply, flushes and exits. On stdin EOF terminate without waiting for more data. On disconnect, the client fails pending requests, discards partial frames and never matches an old reply against a restarted child.
 
 Cancellation is a notification; for example:

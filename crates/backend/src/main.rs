@@ -225,7 +225,11 @@ impl<W: Write> Session<W> {
         }
         self.result(
             id,
-            json!({"version":1,"methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"]}),
+            json!({
+                "version":1,
+                "methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"],
+                "capabilities":{"graph_labels":true}
+            }),
         )?;
         Ok(true)
     }
@@ -244,14 +248,21 @@ impl<W: Write> Session<W> {
         };
         if params
             .keys()
-            .any(|key| !matches!(key.as_str(), "all" | "any" | "exclude"))
+            .any(|key| !matches!(key.as_str(), "all" | "any" | "exclude" | "include_labels"))
         {
             return self.error(
                 Some(id),
                 -32602,
-                "expected only all, any or exclude graph filters",
+                "expected only all, any, exclude or include_labels graph parameters",
             );
         }
+        let include_labels = match params.get("include_labels") {
+            None => false,
+            Some(Value::Bool(include_labels)) => *include_labels,
+            Some(_) => {
+                return self.error(Some(id), -32602, "include_labels must be a boolean");
+            }
+        };
         let live = self.watcher.as_ref().map(|watcher| watcher.snapshot());
         let Some(snapshot) = live.as_deref().or(self.snapshot.as_deref()) else {
             return self.error(
@@ -274,7 +285,22 @@ impl<W: Write> Session<W> {
             .iter()
             .map(|edge| json!({"from":edge.from,"to":edge.to}))
             .collect();
-        self.result(id, json!({"nodes":nodes,"edges":edges}))
+        let mut result = json!({"nodes":nodes,"edges":edges});
+        if include_labels {
+            let labels = graph
+                .nodes
+                .iter()
+                .filter_map(|document| {
+                    // Indexed tags are sorted by their exact string values.
+                    document
+                        .tags
+                        .first()
+                        .map(|label| (document.path.clone(), Value::String(label.clone())))
+                })
+                .collect();
+            result["labels"] = Value::Object(labels);
+        }
+        self.result(id, result)
     }
 
     fn enqueue(&mut self, id: u32, work: Work) -> io::Result<()> {

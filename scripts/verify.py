@@ -173,6 +173,7 @@ def run(selector, directory, feature):
         workspace.mkdir()
         if selector == "graph":
             headless(ROOT / "tests/phase3/graph.lua", workspace, ROOT, executable)
+            headless(ROOT / "tests/phase3/graph_colors.lua", workspace, ROOT)
             return
         headless(ROOT / "tests/phase2/backend.lua", workspace, ROOT, executable)
         live_workspace = directory / "live notes"

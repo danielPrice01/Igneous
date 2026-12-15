@@ -1,6 +1,16 @@
 local api = vim.api
 local M = {}
 local views = {}
+local label_namespace = api.nvim_create_namespace("igneous.graph.labels")
+local palette = { "Identifier", "String", "Type", "Constant", "Special", "Function", "Statement", "PreProc" }
+
+local function label_group(label)
+  local hash = 0
+  for index = 1, #label do
+    hash = (hash * 31 + label:byte(index)) % 2147483647
+  end
+  return palette[hash % #palette + 1]
+end
 
 function M.options(args)
   local mode, raw = "unicode", vim.trim(args)
@@ -57,13 +67,38 @@ local function lines(graph, mode)
     end
     targets[#targets + 1] = edge.to
   end
+  local labels = graph.labels
+  if labels == nil then
+    labels = {}
+  end
+  if type(labels) ~= "table" then
+    return nil
+  end
+  for path, label in pairs(labels) do
+    if not outgoing[path] or type(label) ~= "string" or label == "" then
+      return nil
+    end
+  end
   local arrow = mode == "ascii" and "->" or "→"
   local text = { ("Igneous graph (%d notes, %d links)"):format(#graph.nodes, #graph.edges), "" }
+  local marks, legend = {}, {}
+  local function add_labeled_line(line, label)
+    local row = #text
+    text[#text + 1] = line
+    if label then
+      marks[#marks + 1] = { row = row, length = #line, group = label_group(label) }
+    end
+  end
   if #graph.nodes == 0 then
     text[#text + 1] = "(no notes)"
   end
   for _, path in ipairs(graph.nodes) do
-    text[#text + 1] = vim.fn.strtrans(path)
+    local label, name = labels[path], vim.fn.strtrans(path)
+    if label then
+      legend[label] = true
+      name = ("%s [%s]"):format(name, vim.fn.strtrans(label))
+    end
+    add_labeled_line(name, label)
     local targets = outgoing[path]
     if #targets == 0 then
       text[#text + 1] = "  (no outgoing links)"
@@ -72,14 +107,23 @@ local function lines(graph, mode)
       text[#text + 1] = "  " .. arrow .. " " .. vim.fn.strtrans(target)
     end
   end
-  return text
+  local primary_labels = vim.tbl_keys(legend)
+  table.sort(primary_labels)
+  if #primary_labels > 0 then
+    text[#text + 1] = ""
+    text[#text + 1] = "Label legend:"
+    for _, label in ipairs(primary_labels) do
+      add_labeled_line("  " .. vim.fn.strtrans(label), label)
+    end
+  end
+  return text, marks
 end
 
 --- Open a scratch graph in a split of the calling window.
-function M.open(graph, mode, parent)
-  local text = lines(graph, mode)
-  if not text then
-    return nil, "backend sent invalid graph paths or edges"
+function M.open(graph, mode, parent, colors)
+  local text, marks = lines(graph, mode)
+  if not text or not marks then
+    return nil, "backend sent invalid graph paths, edges or labels"
   end
   local buf = api.nvim_create_buf(false, true)
   views[buf] = false -- Reserve ownership before options or opening can run hooks.
@@ -91,6 +135,16 @@ function M.open(graph, mode, parent)
     end,
   })
   api.nvim_buf_set_lines(buf, 0, -1, false, text)
+  if colors then
+    for _, mark in ipairs(marks) do
+      if vim.fn.hlexists(mark.group) == 1 then
+        api.nvim_buf_set_extmark(buf, label_namespace, mark.row, 0, {
+          end_col = mark.length,
+          hl_group = mark.group,
+        })
+      end
+    end
+  end
   local scope = { buf = buf }
   api.nvim_set_option_value("bufhidden", "wipe", scope)
   api.nvim_set_option_value("modifiable", false, scope)

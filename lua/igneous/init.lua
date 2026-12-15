@@ -1,7 +1,13 @@
 local api = vim.api
 local M = {}
 
-local defaults = { enabled = true, filetypes = { "markdown" }, backend = "igneous-backend", cli = "igneous" }
+local defaults = {
+  enabled = true,
+  filetypes = { "markdown" },
+  backend = "igneous-backend",
+  cli = "igneous",
+  graph_colors = true,
+}
 local command = "IgneousToggle"
 local command_description = "Toggle Igneous rendering in the current Markdown buffer"
 local refresh_command = "IgneousRefresh"
@@ -41,6 +47,9 @@ local function validate(opts)
   end
   if options.cli ~= false and (type(options.cli) ~= "string" or options.cli == "") then
     error("igneous.setup: cli must be an executable name or path, or false", 3)
+  end
+  if type(options.graph_colors) ~= "boolean" then
+    error("igneous.setup: graph_colors must be a boolean", 3)
   end
   return options
 end
@@ -157,7 +166,7 @@ local function show_graph(request)
       report_backend_error(err)
     elseif api.nvim_get_current_win() == win and api.nvim_get_current_buf() == buf then
       -- Avoid changing focus if the user navigated while the graph was loading.
-      local _, open_error = graph_view.open(graph, mode, win)
+      local _, open_error = graph_view.open(graph, mode, win, config.graph_colors)
       if open_error then
         report_backend_error(open_error)
       end
@@ -165,8 +174,15 @@ local function show_graph(request)
   end, report_backend_error)
 end
 
+---@class IgneousOptions
+---@field enabled? boolean
+---@field filetypes? string[]
+---@field backend? string|false
+---@field cli? string|false
+---@field graph_colors? boolean
+
 --- Apply editor configuration, using defaults for omitted options.
----@param opts? { enabled?: boolean, filetypes?: string[], backend?: string|false, cli?: string|false }
+---@param opts? IgneousOptions
 function M.setup(opts)
   local options = validate(opts)
   if vim.fn.has("nvim-0.10") ~= 1 then

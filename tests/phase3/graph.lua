@@ -3,7 +3,7 @@ vim.opt.runtimepath:prepend(repository)
 local api = vim.api
 local igneous = require("igneous")
 
-vim.fn.writefile({ "---", "tags: [paper, systems]", "---", "# A", "", "[to B](b.md) [again](b.md)" }, "a.md")
+vim.fn.writefile({ "---", "tags: [systems, paper]", "---", "# A", "", "[to B](b.md) [again](b.md)" }, "a.md")
 vim.fn.writefile({ "---", "tags: [paper, archived]", "---", "# B", "", "[to A](a.md)" }, "b.md")
 vim.fn.writefile({ "---", "tags: [paper, systems]", "---", "# Isolated" }, "風.md")
 vim.cmd.edit("a.md")
@@ -35,12 +35,16 @@ local function graph(mode, arrow, extra)
   local expected = {
     ("Igneous graph (%d notes, 2 links)"):format(extra and 4 or 3),
     "",
-    "a.md",
+    "a.md [paper]",
     "  " .. arrow .. " b.md",
-    "b.md",
+    "b.md [archived]",
     "  " .. arrow .. " a.md",
-    "風.md",
+    "風.md [paper]",
     "  (no outgoing links)",
+    "",
+    "Label legend:",
+    "  archived",
+    "  paper",
   }
   if extra then
     table.insert(expected, 7, "new.md")
@@ -76,7 +80,7 @@ assert(vim.fn.exists(":IgneousGraph") == 0)
 assert(not api.nvim_buf_is_valid(buf) and not api.nvim_win_is_valid(window))
 assert(api.nvim_get_current_win() == source_window)
 
-igneous.setup({ backend = executable })
+igneous.setup({ backend = executable, graph_colors = false })
 vim.cmd([=[IgneousGraph ascii {"all":["paper"],"any":["systems"],"exclude":["archived"]}]=])
 assert(
   vim.wait(5000, function()
@@ -87,11 +91,16 @@ assert(
 assert(vim.deep_equal(api.nvim_buf_get_lines(0, 0, -1, false), {
   "Igneous graph (2 notes, 0 links)",
   "",
-  "a.md",
+  "a.md [paper]",
   "  (no outgoing links)",
-  "風.md",
+  "風.md [paper]",
   "  (no outgoing links)",
+  "",
+  "Label legend:",
+  "  paper",
 }))
+local colors = assert(api.nvim_get_namespaces()["igneous.graph.labels"])
+assert(#api.nvim_buf_get_extmarks(0, colors, 0, -1, {}) == 0)
 vim.cmd.close()
 vim.cmd([=[IgneousGraph {"all":["missing"]}]=])
 assert(vim.wait(5000, function()
@@ -139,3 +148,23 @@ assert(
 assert(vim.fn.exists(":IgneousGraph") == 0)
 assert(not api.nvim_buf_is_valid(interrupted), "Reentrant teardown left a graph buffer")
 assert(api.nvim_get_current_win() == source_window)
+
+-- The unlabeled graph fits in one frame when the optional label map does not.
+assert(vim.fn.mkdir("large labels") == 1)
+local long_label = ("a"):rep(60 * 1024)
+for index = 1, 18 do
+  vim.fn.writefile({ "---", "tags: [keep, " .. long_label .. "]", "---" }, ("large labels/%02d.md"):format(index))
+end
+vim.fn.writefile({ "# Filtered out" }, "large labels/other.md")
+vim.cmd.lcd("large labels")
+igneous.setup({ backend = executable })
+vim.cmd([=[IgneousGraph {"all":["keep"]}]=])
+assert(
+  vim.wait(5000, function()
+    return vim.bo.filetype == "igneous-graph"
+  end),
+  "Graph did not fall back to an unlabeled reply"
+)
+assert(api.nvim_buf_get_lines(0, 0, 1, false)[1] == "Igneous graph (18 notes, 0 links)")
+assert(api.nvim_buf_get_lines(0, 2, 3, false)[1] == "01.md")
+igneous.teardown()

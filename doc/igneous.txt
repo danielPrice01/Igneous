@@ -29,6 +29,7 @@ Configuration is optional. To apply the defaults explicitly: >lua
       filetypes = { "markdown" },
       backend = "igneous-backend",
       cli = "igneous",
+      graph_colors = true,
     })
 <
 `enabled` is a boolean. Set it to `false` to disable rendering everywhere.
@@ -38,6 +39,7 @@ buffers. Add a filetype only if its contents can be parsed as Markdown.
 `false` to disable workspace refresh and graphs. It does not affect rendering.
 `cli` is the executable name or path used for tag editing, or `false`
 to disable it. It does not affect rendering or workspace refresh.
+`graph_colors` controls label coloring in graph splits.
 
 `setup()` can be called before or after the runtime plugin loads. Subsequent
 calls replace the previous configuration, using defaults for omitted options.
@@ -75,6 +77,13 @@ COMMANDS                                                    *igneous-commands*
                         Arrows point from a note to its resolved targets.
                         Requires a graph-capable backend. Close the split
                         with `:close`.
+                        With a backend that supports graph labels, each
+                        labeled note uses its first tag in bytewise UTF-8
+                        order. The legend uses the same colorscheme groups
+                        as the notes; different labels can share a color.
+                        Set `graph_colors = false` to keep labels and the
+                        legend without coloring. If the labels exceed the
+                        backend reply limit, the graph opens without them.
                         Optional JSON filters combine `all` (require every),
                         `any` (require at least one if supplied), and
                         `exclude` (reject every matching note). Edges remain

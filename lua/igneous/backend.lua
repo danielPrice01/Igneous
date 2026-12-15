@@ -21,6 +21,7 @@ end
 local function complete_graph(state, graph, err)
   local done = state.graph_done
   state.graph_done = nil
+  state.graph_without_labels = nil
   if done then
     done(graph, err)
   end
@@ -160,8 +161,14 @@ local function reply(state, frame)
       complete(state, nil, err)
       next_poll(state)
     elseif method == "workspace/graph" and state.status then
-      complete_graph(state, nil, err)
-      next_poll(state)
+      local fallback = state.graph_without_labels
+      if message.error.code == -32005 and fallback then
+        state.graph_without_labels = nil
+        send(state, method, fallback)
+      else
+        complete_graph(state, nil, err)
+        next_poll(state)
+      end
     else
       fail(state, err)
     end
@@ -171,6 +178,7 @@ local function reply(state, frame)
   local result = message.result
   if method == "initialize" and type(result) == "table" and result.version == 1 then
     state.supports_graph = vim.islist(result.methods) and vim.tbl_contains(result.methods, "workspace/graph")
+    state.supports_graph_labels = type(result.capabilities) == "table" and result.capabilities.graph_labels == true
     if vim.islist(result.methods) and vim.tbl_contains(result.methods, "workspace/watch") then
       watch(state)
     else
@@ -318,7 +326,12 @@ function M.graph(executable, root, filters, done, on_background_error)
     state.graph_done = done
     close(state.poll)
     state.poll = nil
-    send(state, "workspace/graph", filters)
+    local params = filters
+    if state.supports_graph_labels then
+      state.graph_without_labels = filters
+      params = vim.tbl_extend("force", filters, { include_labels = true })
+    end
+    send(state, "workspace/graph", params)
   end, on_background_error)
 end
 

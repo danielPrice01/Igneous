@@ -99,7 +99,15 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
     let reply = backend.reply();
     assert_eq!(
         reply,
-        json!({"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"]}})
+        json!({
+            "jsonrpc":"2.0",
+            "id":1,
+            "result":{
+                "version":1,
+                "methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"],
+                "capabilities":{"graph_labels":true}
+            }
+        })
     );
     fs::write(backend.root.join("one.md"), "# One").unwrap();
     let refresh = Backend::request(2, "workspace/refresh", json!({}));
@@ -243,6 +251,31 @@ fn graph_response_over_the_frame_limit_is_a_structured_error() {
 }
 
 #[test]
+fn graph_labels_count_toward_the_frame_limit() {
+    let mut backend = Backend::start();
+    backend.send(backend.init(&[1]));
+    assert_eq!(backend.reply()["result"]["version"], 1);
+
+    // Each note stays within the frontmatter limit, but the combined labels
+    // add over 1 MiB to a graph with no edges.
+    let source = format!("---\ntags: [{}]\n---\n", "x".repeat(60 * 1024));
+    for number in 0..18 {
+        fs::write(backend.root.join(format!("{number}.md")), &source).unwrap();
+    }
+    assert_eq!(
+        backend.call(2, "workspace/refresh", json!({}))["result"]["documents"],
+        18
+    );
+    assert_eq!(
+        backend.call(3, "workspace/graph", json!({"include_labels":true}))["error"],
+        json!({"code":-32005,"message":"response exceeds byte limit"})
+    );
+    let plain = backend.call(4, "workspace/graph", json!({"include_labels":false}));
+    assert_eq!(plain["result"]["nodes"].as_array().unwrap().len(), 18);
+    assert!(plain["result"].get("labels").is_none());
+}
+
+#[test]
 fn graph_filters_retain_only_edges_between_matching_notes() {
     let mut backend = Backend::start();
     for (path, source) in [
@@ -285,6 +318,81 @@ fn graph_filters_retain_only_edges_between_matching_notes() {
         backend.call(6, "workspace/graph", json!({}))["result"]["nodes"],
         json!(["a.md", "b.md", "c.md", "d.md"])
     );
+}
+
+#[test]
+fn graph_labels_are_opt_in_and_use_the_lowest_exact_tag_of_retained_nodes() {
+    let mut backend = Backend::start();
+    fs::create_dir(backend.root.join("notes")).unwrap();
+    for (path, source) in [
+        ("notes/a b.md", "---\ntags: [paper, alpha, Z, 風]\n---\n"),
+        ("order.md", "---\ntags: [Z, 風, alpha, paper]\n---\n"),
+        ("skipped.md", "---\ntags: [paper, archived]\n---\n"),
+        ("unlabeled.md", "# Untagged"),
+    ] {
+        fs::write(backend.root.join(path), source).unwrap();
+    }
+    backend.send(backend.init(&[1]));
+    assert_eq!(backend.reply()["result"]["version"], 1);
+    assert_eq!(
+        backend.call(2, "workspace/refresh", json!({}))["result"]["documents"],
+        4
+    );
+
+    let plain = json!({
+        "nodes":["notes/a b.md","order.md","skipped.md","unlabeled.md"],
+        "edges":[]
+    });
+    assert_eq!(
+        backend.call(3, "workspace/graph", json!({}))["result"],
+        plain
+    );
+    assert_eq!(
+        backend.call(4, "workspace/graph", json!({"include_labels":false}))["result"],
+        plain
+    );
+    assert_eq!(
+        backend.call(5, "workspace/graph", json!({"include_labels":true}))["result"],
+        json!({
+            "nodes":plain["nodes"],
+            "edges":[],
+            "labels":{"notes/a b.md":"Z","order.md":"Z","skipped.md":"archived"}
+        })
+    );
+    assert_eq!(
+        backend.call(
+            6,
+            "workspace/graph",
+            json!({"all":["paper"],"any":["alpha","風"],"exclude":["archived"],"include_labels":true})
+        )["result"],
+        json!({
+            "nodes":["notes/a b.md","order.md"],
+            "edges":[],
+            "labels":{"notes/a b.md":"Z","order.md":"Z"}
+        })
+    );
+    assert_eq!(
+        backend.call(
+            7,
+            "workspace/graph",
+            json!({"all":["missing"],"include_labels":true})
+        )["result"],
+        json!({"nodes":[],"edges":[],"labels":{}})
+    );
+}
+
+#[test]
+fn graph_labels_reject_non_boolean_parameters() {
+    let mut backend = Backend::start();
+    backend.send(backend.init(&[1]));
+    assert_eq!(backend.reply()["result"]["version"], 1);
+
+    for (id, value) in (2..).zip([Value::Null, json!("true"), json!(1), json!([]), json!({})]) {
+        assert_eq!(
+            backend.call(id, "workspace/graph", json!({"include_labels":value}))["error"],
+            json!({"code":-32602,"message":"include_labels must be a boolean"})
+        );
+    }
 }
 
 #[test]

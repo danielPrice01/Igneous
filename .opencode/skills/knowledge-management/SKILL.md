@@ -143,8 +143,14 @@ require("igneous").setup({
   filetypes = { "markdown" },
   backend = "igneous-backend",
   cli = "igneous",
+  graph_colors = true,
 })
 ```
+
+With a backend that supports graph labels, the graph split displays the
+first tag in bytewise UTF-8 order beside each labeled note and includes a
+legend. Colors follow the current colorscheme; distinct labels may share a
+color. Set `graph_colors = false` to retain the label text without colors.
 
 Use `enabled = false` to disable rendering everywhere. `filetypes` is a list of exact names for buffers whose contents can be parsed as Markdown; an empty list matches none. Later `setup()` calls use defaults for omitted options. To remove Igneous's toggle command, autocmds and decorations for the session, call `require("igneous").teardown()`; call `require("igneous").setup()` to enable the integration again.
 
