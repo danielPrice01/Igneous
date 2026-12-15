@@ -1,6 +1,7 @@
 //! Decode the portable YAML subset used by note frontmatter.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::str::Chars;
 use yaml_rust2::parser::{Event, Parser};
 use yaml_rust2::scanner::{Marker, TScalarStyle};
@@ -37,26 +38,41 @@ pub struct Diagnostic {
 ///
 /// Diagnostics use a one-based source line and UTF-8 byte column.
 pub fn parse(source: &[u8]) -> Result<Metadata, Diagnostic> {
-    let Some(header) =
-        frontmatter::extract(source).map_err(|error| framing_error(source, error))?
-    else {
+    let Some(header) = extract_header(source)? else {
         return Ok(Metadata::new());
     };
+    parse_header(header).map(|(metadata, _)| metadata)
+}
+
+pub(crate) fn extract_header(source: &[u8]) -> Result<Option<&str>, Diagnostic> {
+    frontmatter::extract(source).map_err(|error| framing_error(source, error))
+}
+
+#[derive(Default)]
+pub(crate) struct Layout {
+    pub root: Option<usize>,
+    pub tags: Option<Range<usize>>,
+}
+
+pub(crate) fn parse_header(header: &str) -> Result<(Metadata, Layout), Diagnostic> {
     let mut reader = Reader {
         header,
         line_starts: yaml_line_starts(header)?,
         parser: Parser::new_from_str(header),
         remaining: MAX_EVENTS,
+        tags: None,
+        sequence_end: None,
     };
     reader.next()?; // Stream start.
     let (document, mark) = reader.next()?;
     if document == Event::StreamEnd {
-        return Ok(Metadata::new());
+        return Ok((Metadata::new(), Layout::default()));
     }
     if document != Event::DocumentStart {
         return Err(reader.error(mark, "invalid_yaml", "expected one YAML document"));
     }
     let (root, mark) = reader.next()?;
+    let root_start = reader.offset(mark);
     let metadata = match reader.value(root, mark, 0)? {
         Value::Mapping(mapping) => mapping,
         _ => return Err(reader.error(mark, "invalid_metadata", "frontmatter must be a mapping")),
@@ -69,7 +85,13 @@ pub fn parse(source: &[u8]) -> Result<Metadata, Diagnostic> {
     if end != Event::StreamEnd {
         return Err(reader.error(mark, "invalid_yaml", "only one YAML document is allowed"));
     }
-    Ok(metadata)
+    let layout = Layout {
+        root: Some(root_start),
+        tags: reader
+            .tags
+            .map(|(start, end)| reader.offset(start)..reader.offset(end)),
+    };
+    Ok((metadata, layout))
 }
 
 struct Reader<'a> {
@@ -77,6 +99,8 @@ struct Reader<'a> {
     line_starts: Vec<usize>,
     parser: Parser<Chars<'a>>,
     remaining: usize,
+    tags: Option<(Marker, Marker)>,
+    sequence_end: Option<Marker>,
 }
 
 impl Reader<'_> {
@@ -105,6 +129,9 @@ impl Reader<'_> {
                 loop {
                     let (event, mark) = self.next()?;
                     if event == Event::SequenceEnd {
+                        if depth == 1 {
+                            self.sequence_end = Some(mark);
+                        }
                         return Ok(Value::Sequence(items));
                     }
                     items.push(self.value(event, mark, depth + 1)?);
@@ -155,7 +182,16 @@ impl Reader<'_> {
                         }
                         std::collections::btree_map::Entry::Vacant(entry) => {
                             let (event, mark) = self.next()?;
-                            entry.insert(self.value(event, mark, depth + 1)?);
+                            let value = self.value(event, mark, depth + 1)?;
+                            if depth == 0 && entry.key() == "tags" {
+                                if let Some(end) = self
+                                    .sequence_end
+                                    .filter(|_| matches!(value, Value::Sequence(_)))
+                                {
+                                    self.tags = Some((mark, end));
+                                }
+                            }
+                            entry.insert(value);
                         }
                     }
                 }
@@ -170,6 +206,13 @@ impl Reader<'_> {
             )),
             _ => Err(self.error(mark, "invalid_yaml", "expected a YAML value")),
         }
+    }
+
+    fn offset(&self, mark: Marker) -> usize {
+        self.header
+            .char_indices()
+            .nth(mark.index())
+            .map_or(self.header.len(), |(offset, _)| offset)
     }
 
     fn error(&self, mark: Marker, code: &'static str, message: impl Into<String>) -> Diagnostic {

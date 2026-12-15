@@ -1,4 +1,5 @@
 mod args;
+mod editor_tags;
 
 use std::collections::BTreeSet;
 use std::io::{self, Write};
@@ -14,6 +15,9 @@ use serde_json::{json, Value};
 
 fn main() -> ExitCode {
     let argv: Vec<_> = std::env::args_os().skip(1).collect();
+    if argv.len() == 1 && argv[0] == "--_editor-tags-v1" {
+        return editor_tags::run();
+    }
     // Honor JSON on invalid leading option combinations, including --help --json.
     let json_in_prefix = argv
         .iter()
