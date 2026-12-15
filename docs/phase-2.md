@@ -137,3 +137,14 @@ both Ubuntu lanes and minimum macOS passed. Current macOS passed the main
 verifier; its representative owner fixture failed comparing option values
 across buffer switches. The follow-up verifies Lualine and Bufferline
 ownership after those switches and compares exact values across teardown.
+
+## Phase 2 signoff
+
+[Hosted run 49475092430](https://github.com/danielPrice01/Igneous/actions/runs/49475092430)
+passed all six minimum/current jobs on Ubuntu, macOS, and Windows for
+`aa0f2068797fc03b48e4af34e5cba032af768a84` on `phase-2-workspace`.
+The current macOS job also passed the pinned owner-plugin suite.
+Independent skill verification matched recursive CLI help, ran the
+documented examples, checked the Neovim commands and defaults, and
+confirmed the owner-approved native save preflight limitation.
+This is the Phase 2 baseline for Phase 3.
