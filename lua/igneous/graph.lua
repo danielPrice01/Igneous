@@ -116,7 +116,11 @@ end
 function M.teardown()
   for buf, win in pairs(views) do
     views[buf] = nil
-    destroy(buf, win)
+    -- A user hook can call teardown while Neovim is already closing the
+    -- split. Defer teardown's own window operations until that event ends.
+    vim.schedule(function()
+      destroy(buf, win)
+    end)
   end
 end
 

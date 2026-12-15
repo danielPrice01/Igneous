@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use igneous_core::{index::Index, labels::Filter, workspace::Workspace};
+use igneous_core::{graph::Graph, index::Index, labels::Filter, workspace::Workspace};
 use serde_json::{json, Value};
 
 // The verifier provisions the private backend executable alongside the CLI.
@@ -16,7 +16,11 @@ fn same_workspace_agrees_across_core_cli_and_backend() {
     let root = fixture.0.join("notes");
     fs::create_dir(&root).unwrap();
     let note = root.join("風 note.md");
-    fs::write(&note, "---\r\ntitle: First\r\ntags: [initial]\r\n---\r\n").unwrap();
+    fs::write(
+        &note,
+        "---\r\ntitle: First\r\ntags: [initial]\r\n---\r\n[related](bad.md)\r\n",
+    )
+    .unwrap();
     let malformed = "---\nrepeat: 1\nrepeat: 2\n---\n";
     fs::write(root.join("bad.md"), malformed).unwrap();
     #[cfg(unix)]
@@ -27,7 +31,7 @@ fn same_workspace_agrees_across_core_cli_and_backend() {
     }
 
     check(&root, Path::new(&backend), 2, "First", "initial");
-    let replacement = "---\ntitle: Replaced\ntags: [replacement]\n---\n";
+    let replacement = "---\ntitle: Replaced\ntags: [replacement]\n---\n[new link](new.md)\n";
     fs::write(root.join("atomic.tmp"), replacement).unwrap();
     fs::rename(root.join("atomic.tmp"), &note).unwrap();
     fs::write(root.join("new.md"), "# Third\n").unwrap();
@@ -94,13 +98,53 @@ fn check(root: &Path, backend: &Path, count: usize, title: &str, tag: &str) {
     reply.clear();
     stdout.read_line(&mut reply).unwrap();
     let refreshed: Value = serde_json::from_str(&reply).unwrap();
-    drop(stdin);
-    assert!(child.wait().unwrap().success());
     assert_eq!(initialized["result"]["version"], 1);
     assert_eq!(
         refreshed,
         json!({"jsonrpc":"2.0","id":2,"result":{"documents":count}})
     );
+    for (id, flags, params, filter) in [
+        (3, &[][..], json!({}), Filter::default()),
+        (
+            4,
+            &["--tag-all", tag][..],
+            json!({"all":[tag]}),
+            Filter {
+                all: &[tag],
+                ..Filter::default()
+            },
+        ),
+    ] {
+        let core_graph = Graph::filtered(&core, filter);
+        let nodes: Vec<_> = core_graph.nodes.iter().map(|node| &node.path).collect();
+        let edges: Vec<_> = core_graph
+            .edges
+            .iter()
+            .map(|edge| json!({"from":edge.from,"to":edge.to}))
+            .collect();
+        let expected = json!({"nodes":nodes,"edges":edges});
+        let output = Command::new(env!("CARGO_BIN_EXE_igneous"))
+            .current_dir(root)
+            .args(["--json", "graph"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let cli_graph: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(cli_graph["data"], expected);
+
+        let request = json!({"jsonrpc":"2.0","id":id,"method":"workspace/graph","params":params});
+        writeln!(stdin, "{request}").unwrap();
+        reply.clear();
+        stdout.read_line(&mut reply).unwrap();
+        let backend_graph: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(
+            backend_graph,
+            json!({"jsonrpc":"2.0","id":id,"result":expected})
+        );
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
 }
 
 struct Fixture(PathBuf);

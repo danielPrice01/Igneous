@@ -66,7 +66,12 @@ api.nvim_create_autocmd("BufWinLeave", {
   end,
 })
 igneous.teardown()
-assert(reentered, "Graph teardown did not exercise BufWinLeave")
+assert(
+  vim.wait(1000, function()
+    return reentered
+  end),
+  "Graph teardown did not exercise BufWinLeave"
+)
 assert(vim.fn.exists(":IgneousGraph") == 0)
 assert(not api.nvim_buf_is_valid(buf) and not api.nvim_win_is_valid(window))
 assert(api.nvim_get_current_win() == source_window)
@@ -98,6 +103,20 @@ assert(
 vim.cmd.close()
 graph(nil, "→", true) -- Omission clears all filters.
 igneous.teardown()
+assert(vim.wait(1000, function()
+  return api.nvim_get_current_win() == source_window
+end))
+
+igneous.setup({ backend = executable })
+local closing_win, closing_buf = graph(nil, "→", true)
+api.nvim_create_autocmd("BufWinLeave", {
+  buffer = closing_buf,
+  once = true,
+  callback = igneous.teardown,
+})
+local closed, close_error = pcall(vim.cmd.close)
+assert(closed, close_error)
+assert(not api.nvim_buf_is_valid(closing_buf) and not api.nvim_win_is_valid(closing_win))
 
 igneous.setup({ backend = executable })
 local interrupted
