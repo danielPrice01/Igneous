@@ -6,17 +6,27 @@ use std::sync::{
     mpsc::{self, SyncSender},
     Arc,
 };
+use std::time::Duration;
 
-use igneous_core::{index::Index, labels::Filter, workspace::Workspace};
+use igneous_core::{index::Index, labels::Filter, watch::Watcher, workspace::Workspace};
 use serde_json::{json, Value};
 
 const MAX_FRAME: usize = 1_048_576;
 const MAX_WORK: usize = 64;
+const MAX_PATHS: usize = 16;
+const MAX_PATH_BYTES: usize = 4096;
+const WORKSPACE_POLL: Duration = Duration::from_millis(500);
 
 enum Event {
     Frame(Value),
     Closed(io::Result<()>),
-    Scanned(io::Result<Index>),
+    Scanned(io::Result<Arc<Index>>),
+    Watched(io::Result<Watcher>, Vec<String>),
+}
+
+enum Work {
+    Refresh,
+    Watch(Vec<String>),
 }
 
 fn main() -> ExitCode {
@@ -42,6 +52,7 @@ fn run() -> io::Result<()> {
         send,
         output: stdout.lock(),
         workspace: None,
+        watcher: None,
         snapshot: None,
         last_id: 0,
         active: None,
@@ -56,6 +67,7 @@ fn run() -> io::Result<()> {
             }
             Event::Closed(result) => return result,
             Event::Scanned(result) => session.publish(result)?,
+            Event::Watched(result, paths) => session.publish_watch(result, &paths)?,
         }
     }
     Ok(())
@@ -92,10 +104,11 @@ struct Session<W> {
     send: SyncSender<Event>,
     output: W,
     workspace: Option<Arc<Workspace>>,
-    snapshot: Option<Index>,
+    watcher: Option<Arc<Watcher>>,
+    snapshot: Option<Arc<Index>>,
     last_id: u32,
     active: Option<Option<u32>>,
-    queue: VecDeque<u32>,
+    queue: VecDeque<(u32, Work)>,
 }
 
 impl<W: Write> Session<W> {
@@ -139,19 +152,23 @@ impl<W: Write> Session<W> {
             "workspace/refresh" | "shutdown" if !params.is_empty() => {
                 self.error(Some(id), -32602, "expected empty params")?;
             }
-            "workspace/refresh" => {
-                if self.queue.len() + usize::from(self.active.is_some()) >= MAX_WORK {
-                    self.error(Some(id), -32004, "too many outstanding requests")?;
+            "workspace/refresh" => self.enqueue(id, Work::Refresh)?,
+            "workspace/watch" => {
+                if let Some(paths) = watch_paths(params) {
+                    self.enqueue(id, Work::Watch(paths))?;
                 } else {
-                    self.queue.push_back(id);
-                    self.start_next()?;
+                    self.error(
+                        Some(id),
+                        -32602,
+                        "expected up to 16 nonempty paths of at most 4096 bytes",
+                    )?;
                 }
             }
             "shutdown" => {
                 if let Some(Some(active)) = self.active.take() {
                     self.error(Some(active), -32800, "request cancelled")?;
                 }
-                while let Some(queued) = self.queue.pop_front() {
+                while let Some((queued, _)) = self.queue.pop_front() {
                     self.error(Some(queued), -32800, "request cancelled")?;
                 }
                 self.result(id, Value::Null)?;
@@ -196,35 +213,45 @@ impl<W: Write> Session<W> {
         }
         self.result(
             id,
-            json!({"version":1,"methods":["shutdown","workspace/refresh"]}),
+            json!({"version":1,"methods":["shutdown","workspace/refresh","workspace/watch"]}),
         )?;
         Ok(true)
     }
 
+    fn enqueue(&mut self, id: u32, work: Work) -> io::Result<()> {
+        if self.queue.len() + usize::from(self.active.is_some()) >= MAX_WORK {
+            return self.error(Some(id), -32004, "too many outstanding requests");
+        }
+        self.queue.push_back((id, work));
+        self.start_next()
+    }
+
     fn start_next(&mut self) -> io::Result<()> {
         while self.active.is_none() {
-            let Some(id) = self.queue.pop_front() else {
+            let Some((id, work)) = self.queue.pop_front() else {
                 break;
             };
+            if let (Work::Watch(paths), Some(watcher)) = (&work, &self.watcher) {
+                self.watch_status(id, watcher.status(), paths)?;
+                continue;
+            }
             let workspace = Arc::clone(self.workspace.as_ref().expect("initialized workspace"));
+            let watcher = self.watcher.clone();
             let send = self.send.clone();
             match std::thread::Builder::new()
-                .name("igneous refresh".into())
+                .name("igneous index request".into())
                 .spawn(move || {
-                    let mut result = Index::build(&workspace, &[]);
-                    if let Ok(index) = &result {
-                        if let Some(error) = index
-                            .diagnostics()
-                            .iter()
-                            .find(|error| error.code == "read_failed")
-                        {
-                            result = Err(io::Error::other(format!(
-                                "{}: {}",
-                                error.path, error.message
-                            )));
-                        }
-                    }
-                    let _ = send.send(Event::Scanned(result));
+                    let event = match work {
+                        Work::Refresh => Event::Scanned(match watcher {
+                            Some(watcher) => watcher.refresh().map(|()| watcher.snapshot()),
+                            None => Watcher::scan(&workspace, &[]).map(Arc::new),
+                        }),
+                        Work::Watch(paths) => Event::Watched(
+                            Watcher::start(workspace, Vec::new(), WORKSPACE_POLL),
+                            paths,
+                        ),
+                    };
+                    let _ = send.send(event);
                 }) {
                 Ok(_) => self.active = Some(Some(id)),
                 Err(error) => self.error(Some(id), -32603, &error.to_string())?,
@@ -233,12 +260,14 @@ impl<W: Write> Session<W> {
         Ok(())
     }
 
-    fn publish(&mut self, scan: io::Result<Index>) -> io::Result<()> {
+    fn publish(&mut self, scan: io::Result<Arc<Index>>) -> io::Result<()> {
         if let Some(Some(id)) = self.active.take() {
             match scan {
                 Ok(index) => {
                     let count = index.documents(Filter::default()).count();
-                    self.snapshot = Some(index);
+                    if self.watcher.is_none() {
+                        self.snapshot = Some(index);
+                    }
                     self.result(id, json!({"documents":count}))?;
                 }
                 Err(error) => self.error(Some(id), -32003, &error.to_string())?,
@@ -247,10 +276,45 @@ impl<W: Write> Session<W> {
         self.start_next()
     }
 
+    fn publish_watch(&mut self, result: io::Result<Watcher>, paths: &[String]) -> io::Result<()> {
+        if let Some(Some(id)) = self.active.take() {
+            match result {
+                Ok(watcher) => {
+                    self.watch_status(id, watcher.status(), paths)?;
+                    self.watcher = Some(Arc::new(watcher));
+                    self.snapshot = None;
+                }
+                Err(error) => self.error(Some(id), -32003, &error.to_string())?,
+            }
+        }
+        self.start_next()
+    }
+
+    fn watch_status(
+        &mut self,
+        id: u32,
+        (snapshot, revision, stale): (Arc<Index>, u64, bool),
+        paths: &[String],
+    ) -> io::Result<()> {
+        let mut contains = vec![false; paths.len()];
+        let mut count = 0;
+        for doc in snapshot.documents(Filter::default()) {
+            count += 1;
+            for (path, found) in paths.iter().zip(&mut contains) {
+                *found |= doc.path == *path;
+            }
+        }
+        let mut result = json!({"documents":count,"revision":revision,"stale":stale});
+        if !paths.is_empty() {
+            result["contains"] = json!(contains);
+        }
+        self.result(id, result)
+    }
+
     fn cancel(&mut self, id: u32) -> io::Result<()> {
         if self.active == Some(Some(id)) {
             self.active = Some(None);
-        } else if let Some(index) = self.queue.iter().position(|&queued| queued == id) {
+        } else if let Some(index) = self.queue.iter().position(|(queued, _)| *queued == id) {
             self.queue.remove(index);
         } else {
             return Ok(());
@@ -281,6 +345,24 @@ impl<W: Write> Session<W> {
     }
 }
 
+fn watch_paths(params: &serde_json::Map<String, Value>) -> Option<Vec<String>> {
+    if params.is_empty() {
+        return Some(Vec::new());
+    }
+    let paths = params.get("paths")?.as_array()?;
+    if params.len() != 1 || paths.len() > MAX_PATHS {
+        return None;
+    }
+    paths
+        .iter()
+        .map(|path| {
+            path.as_str()
+                .filter(|path| !path.is_empty() && path.len() <= MAX_PATH_BYTES)
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
 fn request_id(value: &Value) -> Option<u32> {
     value
         .as_u64()
@@ -301,10 +383,11 @@ mod tests {
             workspace: Some(Arc::new(
                 Workspace::resolve(&directory, Some(&directory), None).unwrap(),
             )),
+            watcher: None,
             snapshot: None,
             last_id: 3,
             active: Some(Some(2)),
-            queue: VecDeque::from([3]),
+            queue: VecDeque::from([(3, Work::Refresh)]),
         }
     }
 
@@ -325,7 +408,7 @@ mod tests {
                 .handle(json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":id}}))
                 .unwrap());
         }
-        session.publish(Ok(Index::default())).unwrap();
+        session.publish(Ok(Arc::new(Index::default()))).unwrap();
         assert!(session.snapshot.is_none());
         assert!(session.active.is_none());
         let replies = replies(&session);

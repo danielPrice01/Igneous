@@ -1,15 +1,21 @@
 local M = {}
 local active
 local limit = 1048576
+local poll_interval = 500
+local path_limit = 16
 
-local function send(state, method, params)
-  local ok = pcall(state.process.write, state.process, vim.json.encode({
-    jsonrpc = "2.0",
-    id = state.id,
-    method = method,
-    params = params,
-  }) .. "\n")
-  return ok
+local function close(timer)
+  if timer and not timer:is_closing() then
+    timer:close()
+  end
+end
+
+local function complete(state, documents, err)
+  local done = state.done
+  state.done = nil
+  if done then
+    done(documents, err)
+  end
 end
 
 local function release(state)
@@ -17,61 +23,158 @@ local function release(state)
     return false
   end
   active = nil
-  if state.deadline and not state.deadline:is_closing() then
-    state.deadline:close()
-  end
+  close(state.deadline)
+  close(state.poll)
   return true
 end
 
-local function finish(state, documents, err)
-  if not release(state) then
+local function fail(state, err)
+  if release(state) then
+    pcall(state.process.kill, state.process, 9)
+    complete(state, nil, err)
+  end
+end
+
+local function send(state, method, params)
+  state.id = state.id + 1
+  state.pending = method
+  local encoded, frame = pcall(vim.json.encode, {
+    jsonrpc = "2.0",
+    id = state.id,
+    method = method,
+    params = params,
+  })
+  if not encoded or #frame > limit or not pcall(state.process.write, state.process, frame .. "\n") then
+    fail(state, "could not send backend request: " .. method)
     return
   end
-  if err then
-    pcall(state.process.kill, state.process, 9)
+  local id = state.id
+  state.deadline = vim.defer_fn(function()
+    if state.id == id and state.pending == method then
+      fail(state, "backend request timed out: " .. method)
+    end
+  end, 10000)
+end
+
+local function watch(state)
+  state.requested_paths = vim.deepcopy(state.paths)
+  local params = #state.requested_paths == 0 and vim.empty_dict() or { paths = state.requested_paths }
+  send(state, "workspace/watch", params)
+end
+
+local function refresh(state)
+  close(state.poll)
+  state.poll = nil
+  send(state, "workspace/refresh", vim.empty_dict())
+end
+
+local function next_poll(state)
+  if active == state and not state.pending then
+    local timer
+    timer = vim.defer_fn(function()
+      if active == state and state.poll == timer then
+        state.poll = nil
+        watch(state)
+      end
+    end, poll_interval)
+    state.poll = timer
   end
-  state.done(documents, err)
+end
+
+local function natural(number)
+  return type(number) == "number" and number >= 0 and number % 1 == 0
+end
+
+local function watch_reply(state, result)
+  if not natural(result.revision) or result.revision == 0 or type(result.stale) ~= "boolean" then
+    fail(state, "backend sent invalid workspace status")
+    return
+  end
+  local requested = state.requested_paths
+  local contains = result.contains
+  if #requested > 0 then
+    if type(contains) ~= "table" or #contains ~= #requested then
+      fail(state, "backend sent invalid workspace membership")
+      return
+    end
+    for i, path in ipairs(requested) do
+      if type(contains[i]) ~= "boolean" then
+        fail(state, "backend sent invalid workspace membership")
+        return
+      end
+      if vim.tbl_contains(state.paths, path) then
+        state.membership[path] = contains[i]
+      end
+    end
+  end
+  local first = state.status == nil
+  state.status = { root = state.root, documents = result.documents, revision = result.revision, stale = result.stale }
+  state.requested_paths = nil
+  if first then
+    complete(state, result.documents)
+  elseif state.done then
+    -- A manual refresh may have arrived while a status poll was in flight.
+    refresh(state)
+    return
+  end
+  next_poll(state)
 end
 
 local function reply(state, frame)
   local ok, message = pcall(vim.json.decode, frame)
-  if not ok or type(message) ~= "table" or message.jsonrpc ~= "2.0" or message.id ~= state.id then
-    finish(state, nil, "backend sent an invalid reply")
+  if not ok or type(message) ~= "table" or message.jsonrpc ~= "2.0" or message.id ~= state.id or not state.pending then
+    fail(state, "backend sent an invalid reply")
     return
   end
+
+  local method = state.pending
+  state.pending = nil
+  close(state.deadline)
+  state.deadline = nil
   if type(message.error) == "table" and type(message.error.message) == "string" then
-    finish(state, nil, vim.fn.strtrans(message.error.message))
+    local err = vim.fn.strtrans(message.error.message)
+    if method == "workspace/refresh" and state.status then
+      complete(state, nil, err)
+      next_poll(state)
+    else
+      fail(state, err)
+    end
     return
   end
 
   local result = message.result
-  if state.id == 1 and type(result) == "table" and result.version == 1 then
-    state.id = 2
-    if not send(state, "workspace/refresh", vim.empty_dict()) then
-      finish(state, nil, "could not send backend refresh")
+  if method == "initialize" and type(result) == "table" and result.version == 1 then
+    if vim.islist(result.methods) and vim.tbl_contains(result.methods, "workspace/watch") then
+      watch(state)
+    else
+      refresh(state)
     end
-  elseif state.id == 2 and type(result) == "table" then
-    local count = result.documents
-    if type(count) ~= "number" or count < 0 or count % 1 ~= 0 then
-      finish(state, nil, "backend sent an invalid document count")
-      return
+  elseif method == "shutdown" and result == vim.NIL then
+    state.shutdown = true
+    state.deadline = vim.defer_fn(function()
+      fail(state, "backend shutdown timed out")
+    end, 10000)
+  elseif type(result) ~= "table" or not natural(result.documents) then
+    fail(state, "backend sent an incompatible reply")
+  elseif method == "workspace/watch" then
+    watch_reply(state, result)
+  elseif method == "workspace/refresh" then
+    if state.status then
+      complete(state, result.documents)
+      next_poll(state)
+    else
+      state.documents = result.documents
+      send(state, "shutdown", vim.empty_dict())
     end
-    state.documents = count
-    state.id = 3
-    if not send(state, "shutdown", vim.empty_dict()) then
-      finish(state, nil, "could not send backend shutdown")
-    end
-  elseif state.id == 3 and result == vim.NIL then
-    state.id = 4
   else
-    finish(state, nil, "backend sent an incompatible reply")
+    fail(state, "backend sent an incompatible reply")
   end
 end
 
 local function drain(state)
   state.scheduled = false
   if state.read_error then
-    finish(state, nil, state.read_error)
+    fail(state, state.read_error)
     return
   end
   while active == state do
@@ -87,10 +190,20 @@ end
 
 function M.refresh(executable, root, done)
   if active then
-    done(nil, "backend refresh is already running")
-    return
+    if active.done then
+      done(nil, "backend refresh is already running")
+      return
+    end
+    if active.executable == executable and active.root == root then
+      active.done = done
+      if not active.pending then
+        refresh(active)
+      end
+      return
+    end
+    M.stop()
   end
-  local state = { id = 1, buffer = "", done = done }
+  local state = { executable = executable, root = root, id = 0, buffer = "", paths = {}, membership = {}, done = done }
   active = state
   local ok, process = pcall(vim.system, { executable }, {
     stdin = true,
@@ -121,25 +234,41 @@ function M.refresh(executable, root, done)
         return
       end
       drain(state)
-      if result.code == 0 and state.id == 4 and state.buffer == "" then
-        finish(state, state.documents)
+      if result.code == 0 and state.shutdown and state.buffer == "" then
+        if release(state) then
+          complete(state, state.documents)
+        end
       else
-        finish(state, nil, "backend exited before completing the refresh")
+        fail(state, "backend exited unexpectedly")
       end
     end)
   end)
   if not ok then
     active = nil
-    done(nil, "could not start backend executable")
+    complete(state, nil, "could not start backend executable")
     return
   end
   state.process = process
-  state.deadline = vim.defer_fn(function()
-    finish(state, nil, "backend refresh timed out")
-  end, 10000)
-  if not send(state, "initialize", { versions = { 1 }, root = root }) then
-    finish(state, nil, "could not initialize backend")
+  send(state, "initialize", { versions = { 1 }, root = root })
+end
+
+-- Read the latest status without starting a process.
+function M.status()
+  return active and active.status and vim.deepcopy(active.status)
+end
+
+-- Register a portable relative path for polling; nil means no reply for it yet.
+function M.contains(path)
+  if not active or type(path) ~= "string" or path == "" or #path > 4096 then
+    return nil
   end
+  if not vim.tbl_contains(active.paths, path) then
+    if #active.paths == path_limit then
+      active.membership[table.remove(active.paths, 1)] = nil
+    end
+    active.paths[#active.paths + 1] = path
+  end
+  return active.membership[path]
 end
 
 function M.stop()

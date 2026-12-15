@@ -20,13 +20,14 @@ pub struct Watcher {
 
 struct State {
     snapshot: Arc<Index>,
+    revision: u64,
     last_error: Option<String>,
 }
 
 impl Watcher {
     /// Build the first snapshot synchronously, then poll after each idle interval.
     pub fn start(
-        workspace: Workspace,
+        workspace: impl Into<Arc<Workspace>>,
         exclusions: Vec<PathBuf>,
         interval: Duration,
     ) -> io::Result<Self> {
@@ -36,10 +37,25 @@ impl Watcher {
                 "poll interval must be positive",
             ));
         }
-        let initial = Index::build(&workspace, &exclusions)?;
-        Self::start_worker(initial, interval, move || {
-            Index::build(&workspace, &exclusions)
-        })
+        let workspace = workspace.into();
+        let scan = move || Self::scan(&workspace, &exclusions);
+        Self::start_worker(scan()?, interval, scan)
+    }
+
+    /// Build a complete snapshot, rejecting a partial scan if a note could not be read.
+    pub fn scan(workspace: &Workspace, exclusions: &[PathBuf]) -> io::Result<Index> {
+        let index = Index::build(workspace, exclusions)?;
+        if let Some(error) = index
+            .diagnostics()
+            .iter()
+            .find(|error| error.code == "read_failed")
+        {
+            return Err(io::Error::other(format!(
+                "{}: {}",
+                error.path, error.message
+            )));
+        }
+        Ok(index)
     }
 
     fn start_worker(
@@ -49,6 +65,7 @@ impl Watcher {
     ) -> io::Result<Self> {
         let state = Arc::new(Mutex::new(State {
             snapshot: Arc::new(initial),
+            revision: 1,
             last_error: None,
         }));
         let (requests, receiver) = mpsc::channel::<Sender<io::Result<()>>>();
@@ -68,19 +85,29 @@ impl Watcher {
                 let Some(shared) = shared.upgrade() else {
                     break;
                 };
-                let (result, previous) = {
+                let previous = Arc::clone(
+                    &shared
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .snapshot,
+                );
+                let candidate = candidate.map(|index| (*previous != index).then_some(index));
+                let result = {
                     let mut state = shared
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     match candidate {
-                        Ok(index) => {
+                        Ok(replacement) => {
                             state.last_error = None;
-                            let previous = std::mem::replace(&mut state.snapshot, Arc::new(index));
-                            (Ok(()), Some(previous))
+                            if let Some(index) = replacement {
+                                state.revision += 1;
+                                state.snapshot = Arc::new(index);
+                            }
+                            Ok(())
                         }
                         Err(error) => {
                             state.last_error = Some(error.to_string());
-                            (Err(error), None)
+                            Err(error)
                         }
                     }
                 };
@@ -94,12 +121,20 @@ impl Watcher {
 
     /// Borrow the latest published snapshot without waiting for filesystem I/O.
     pub fn snapshot(&self) -> Arc<Index> {
-        Arc::clone(
-            &self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .snapshot,
+        self.status().0
+    }
+
+    /// Read the snapshot, its revision (starting at one), and whether the last scan failed.
+    /// The revision changes only when the indexed data changes.
+    pub fn status(&self) -> (Arc<Index>, u64, bool) {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (
+            Arc::clone(&state.snapshot),
+            state.revision,
+            state.last_error.is_some(),
         )
     }
 

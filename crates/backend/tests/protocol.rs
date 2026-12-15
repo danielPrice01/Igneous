@@ -7,7 +7,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     mpsc,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -91,7 +91,7 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
     let reply = backend.reply();
     assert_eq!(
         reply,
-        json!({"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/refresh"]}})
+        json!({"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/refresh","workspace/watch"]}})
     );
     fs::write(backend.root.join("one.md"), "# One").unwrap();
     let refresh = Backend::request(2, "workspace/refresh", json!({}));
@@ -109,6 +109,111 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
         backend.reply(),
         json!({"jsonrpc":"2.0","id":5,"result":null})
     );
+    assert!(matches!(
+        backend.replies.recv_timeout(Duration::from_secs(5)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+}
+
+#[test]
+fn live_snapshot_reconciles_changes_and_keeps_the_last_good_revision() {
+    let mut backend = Backend::start();
+    let root = backend.root.join("notes");
+    fs::create_dir(&root).unwrap();
+    backend.send(Backend::request(
+        1,
+        "initialize",
+        json!({"versions":[1],"root":root}),
+    ));
+    assert_eq!(backend.reply()["result"]["version"], 1);
+    let mut id = 1;
+    let mut request = |backend: &mut Backend, method, params| {
+        id += 1;
+        backend.send(Backend::request(id, method, params));
+        let reply = backend.reply();
+        assert_eq!(reply["id"], id);
+        reply
+    };
+    let mut query = |backend: &mut Backend, method| request(backend, method, json!({}));
+    let mut watch = |backend: &mut Backend, predicate: &dyn Fn(&Value) -> bool| {
+        let expires = Instant::now() + Duration::from_secs(5);
+        loop {
+            let reply = query(backend, "workspace/watch");
+            assert!(reply.get("error").is_none(), "{reply}");
+            let status = &reply["result"];
+            if predicate(status) {
+                break status.clone();
+            }
+            assert!(Instant::now() < expires, "unexpected status: {status}");
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    };
+
+    let initial = watch(&mut backend, &|_| true);
+    assert_eq!(initial, json!({"documents":0,"revision":1,"stale":false}));
+    let note = root.join("one.md");
+    fs::write(&note, "---\ntitle: Created\n---\n").unwrap();
+    let created = watch(&mut backend, &|status| status["documents"] == 1);
+    fs::write(&note, "---\ntitle: Edited\n---\n").unwrap();
+    let edited = watch(&mut backend, &|status| {
+        status["revision"] != created["revision"]
+    });
+    assert_eq!(edited["documents"], 1);
+
+    let temporary = root.join("atomic-save.tmp");
+    fs::write(&temporary, "---\ntitle: Replaced\n---\n").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(watch(&mut backend, &|_| true), edited);
+    fs::rename(temporary, &note).unwrap();
+    let replaced = watch(&mut backend, &|status| {
+        status["revision"] != edited["revision"]
+    });
+    assert_eq!(replaced["documents"], 1);
+    let renamed_note = root.join("renamed.md");
+    fs::rename(note, &renamed_note).unwrap();
+    let renamed = watch(&mut backend, &|status| {
+        status["revision"] != replaced["revision"]
+    });
+    assert_eq!(renamed["documents"], 1);
+
+    let moved_root = backend.root.join("moved");
+    fs::rename(&root, &moved_root).unwrap();
+    let stale = watch(&mut backend, &|status| status["stale"] == true);
+    fs::rename(moved_root, &root).unwrap();
+    assert_eq!(stale["revision"], renamed["revision"]);
+    assert_eq!(stale["documents"], 1);
+    let recovered = watch(&mut backend, &|status| status["stale"] == false);
+    assert_eq!(recovered, renamed);
+
+    fs::remove_file(renamed_note).unwrap();
+    let deleted = watch(&mut backend, &|status| status["documents"] == 0);
+    assert!(deleted["revision"].as_u64() > renamed["revision"].as_u64());
+    fs::write(root.join("refresh.md"), "# Explicit refresh").unwrap();
+    assert_eq!(
+        query(&mut backend, "workspace/refresh")["result"],
+        json!({"documents":1})
+    );
+    assert_eq!(
+        query(&mut backend, "workspace/watch")["result"]["documents"],
+        1
+    );
+    assert_eq!(
+        request(
+            &mut backend,
+            "workspace/watch",
+            json!({"paths":["one.md","renamed.md","refresh.md","REFRESH.md","refresh.md"]})
+        )["result"]["contains"],
+        json!([false, false, true, false, true])
+    );
+    assert_eq!(
+        request(
+            &mut backend,
+            "workspace/watch",
+            json!({"paths":vec!["one.md";17]})
+        )["error"]["code"],
+        -32602
+    );
+    assert!(request(&mut backend, "shutdown", json!({}))["result"].is_null());
     assert!(matches!(
         backend.replies.recv_timeout(Duration::from_secs(5)),
         Err(mpsc::RecvTimeoutError::Disconnected)
