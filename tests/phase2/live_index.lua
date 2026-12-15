@@ -4,10 +4,13 @@ local backend = require("igneous.backend")
 local uv = vim.uv --[[@as table]]
 local root = vim.fn.getcwd()
 local done = {}
+local background_errors = {}
 
-local function refresh(binary)
-  backend.refresh(binary, root, function(documents, err)
+local function refresh(binary, workspace)
+  backend.refresh(binary, workspace or root, function(documents, err)
     done[#done + 1] = { documents = documents, err = err }
+  end, function(err)
+    background_errors[#background_errors + 1] = err
   end)
 end
 
@@ -76,11 +79,11 @@ assert(#done == 1)
 backend.stop()
 assert(backend.status() == nil)
 
--- Keep the timers real except for the 10-second fault deadlines.
+-- Keep the polls real; drive request and shutdown deadlines explicitly.
 local real_defer = vim.defer_fn
 local deadlines = {}
 rawset(vim, "defer_fn", function(callback, delay)
-  if delay ~= 10000 then
+  if delay == 500 then
     return real_defer(callback, delay)
   end
   local timer = { closed = false, fire = callback }
@@ -103,7 +106,11 @@ rawset(vim, "system", function(_, options, on_exit)
   clients[#clients + 1] = client
   return {
     write = function(_, frame)
-      client.frames[#client.frames + 1] = vim.json.decode(frame)
+      if frame then
+        client.frames[#client.frames + 1] = vim.json.decode(frame)
+      else
+        client.stdin_closed = true
+      end
     end,
     kill = function(_, signal)
       client.killed = signal
@@ -129,6 +136,7 @@ first.exit({ code = 1 })
 assert(vim.wait(1000, function()
   return backend.status() == nil
 end))
+assert(#background_errors == 1 and background_errors[1]:find("exited", 1, true))
 
 refresh(mock)
 local second = assert(clients[2])
@@ -146,6 +154,7 @@ local timeout = assert(deadlines[#deadlines])
 timeout.fire()
 assert(second.killed == 9 and timeout.closed)
 assert(wait_for_done(4).err:find("timed out", 1, true))
+assert(#background_errors == 2 and background_errors[2]:find("timed out", 1, true))
 assert(backend.status() == nil)
 
 refresh(mock)
@@ -153,12 +162,14 @@ local third = assert(clients[3])
 assert(third.frames[1].id == 1)
 third:reply({ version = 1, methods = { "workspace/watch" } })
 backend.stop() -- Ignore both a queued read and a late exit from an old process.
-assert(third.killed == 9 and deadlines[#deadlines].closed)
+local shutdown_deadline = assert(deadlines[#deadlines])
+assert(third.stdin_closed and not third.killed and not shutdown_deadline.closed)
 second.exit({ code = 1 })
 third.exit({ code = 1 })
 assert(not vim.wait(30, function()
   return #done ~= 4
 end))
+assert(shutdown_deadline.closed and not third.killed and #background_errors == 2)
 assert(backend.status() == nil)
 
 -- An older version-1 backend still supports the documented one-shot refresh.
@@ -177,4 +188,25 @@ assert(legacy.frames[3].method == "shutdown")
 legacy:reply(vim.NIL)
 legacy.exit({ code = 0 })
 assert(wait_for_done(5).documents == 2)
+assert(backend.status() == nil)
+
+refresh(mock)
+local previous_root = assert(clients[5])
+handshake(previous_root)
+assert(wait_for_done(6).documents == 1)
+refresh(mock, root .. "/another")
+local new_root = assert(clients[6])
+assert(previous_root.stdin_closed and not previous_root.killed)
+local root_switch_deadline = assert(deadlines[#deadlines - 1])
+root_switch_deadline.fire()
+assert(previous_root.killed == 9)
+handshake(new_root)
+assert(wait_for_done(7).documents == 1)
+vim.api.nvim_exec_autocmds("VimLeavePre", {})
+assert(new_root.stdin_closed and not new_root.killed)
+new_root.exit({ code = 0 })
+previous_root.exit({ code = 1 })
+assert(not vim.wait(30, function()
+  return #done ~= 7 or #background_errors ~= 2
+end))
 assert(backend.status() == nil)

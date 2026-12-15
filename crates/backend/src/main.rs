@@ -8,7 +8,12 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use igneous_core::{index::Index, labels::Filter, watch::Watcher, workspace::Workspace};
+use igneous_core::{
+    index::Index,
+    labels::Filter,
+    watch::{RefreshGate, Watcher},
+    workspace::Workspace,
+};
 use serde_json::{json, Value};
 
 const MAX_FRAME: usize = 1_048_576;
@@ -56,6 +61,7 @@ fn run() -> io::Result<()> {
         snapshot: None,
         last_id: 0,
         active: None,
+        refresh_gate: None,
         queue: VecDeque::new(),
     };
     for event in events {
@@ -108,6 +114,7 @@ struct Session<W> {
     snapshot: Option<Arc<Index>>,
     last_id: u32,
     active: Option<Option<u32>>,
+    refresh_gate: Option<RefreshGate>,
     queue: VecDeque<(u32, Work)>,
 }
 
@@ -166,6 +173,9 @@ impl<W: Write> Session<W> {
             }
             "shutdown" => {
                 if let Some(Some(active)) = self.active.take() {
+                    if let Some(gate) = &self.refresh_gate {
+                        gate.cancel();
+                    }
                     self.error(Some(active), -32800, "request cancelled")?;
                 }
                 while let Some((queued, _)) = self.queue.pop_front() {
@@ -237,15 +247,21 @@ impl<W: Write> Session<W> {
             }
             let workspace = Arc::clone(self.workspace.as_ref().expect("initialized workspace"));
             let watcher = self.watcher.clone();
+            let gate =
+                (matches!(work, Work::Refresh) && watcher.is_some()).then(RefreshGate::default);
+            let worker_gate = gate.clone();
             let send = self.send.clone();
             match std::thread::Builder::new()
                 .name("igneous index request".into())
                 .spawn(move || {
                     let event = match work {
-                        Work::Refresh => Event::Scanned(match watcher {
-                            Some(watcher) => watcher.refresh().map(|()| watcher.snapshot()),
-                            None => Watcher::scan(&workspace, &[]).map(Arc::new),
-                        }),
+                        Work::Refresh => {
+                            let scan = match (watcher, worker_gate) {
+                                (Some(watcher), Some(gate)) => watcher.refresh_with(gate),
+                                _ => Index::build(&workspace, &[]).map(Arc::new),
+                            };
+                            Event::Scanned(scan.and_then(check_refresh_reads))
+                        }
                         Work::Watch(paths) => Event::Watched(
                             Watcher::start(workspace, Vec::new(), WORKSPACE_POLL),
                             paths,
@@ -253,7 +269,10 @@ impl<W: Write> Session<W> {
                     };
                     let _ = send.send(event);
                 }) {
-                Ok(_) => self.active = Some(Some(id)),
+                Ok(_) => {
+                    self.active = Some(Some(id));
+                    self.refresh_gate = gate;
+                }
                 Err(error) => self.error(Some(id), -32603, &error.to_string())?,
             }
         }
@@ -261,6 +280,7 @@ impl<W: Write> Session<W> {
     }
 
     fn publish(&mut self, scan: io::Result<Arc<Index>>) -> io::Result<()> {
+        self.refresh_gate = None;
         if let Some(Some(id)) = self.active.take() {
             match scan {
                 Ok(index) => {
@@ -313,6 +333,13 @@ impl<W: Write> Session<W> {
 
     fn cancel(&mut self, id: u32) -> io::Result<()> {
         if self.active == Some(Some(id)) {
+            if self
+                .refresh_gate
+                .as_ref()
+                .is_some_and(|gate| !gate.cancel())
+            {
+                return Ok(());
+            }
             self.active = Some(None);
         } else if let Some(index) = self.queue.iter().position(|(queued, _)| *queued == id) {
             self.queue.remove(index);
@@ -343,6 +370,20 @@ impl<W: Write> Session<W> {
         self.output.write_all(b"\n")?;
         self.output.flush()
     }
+}
+
+fn check_refresh_reads(index: Arc<Index>) -> io::Result<Arc<Index>> {
+    if let Some(error) = index
+        .diagnostics()
+        .iter()
+        .find(|error| error.code == "read_failed")
+    {
+        return Err(io::Error::other(format!(
+            "{}: {}",
+            error.path, error.message
+        )));
+    }
+    Ok(index)
 }
 
 fn watch_paths(params: &serde_json::Map<String, Value>) -> Option<Vec<String>> {
@@ -387,6 +428,7 @@ mod tests {
             snapshot: None,
             last_id: 3,
             active: Some(Some(2)),
+            refresh_gate: None,
             queue: VecDeque::from([(3, Work::Refresh)]),
         }
     }

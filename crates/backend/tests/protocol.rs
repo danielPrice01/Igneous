@@ -245,6 +245,45 @@ fn version_mismatch_and_duplicate_ids_are_terminal() {
     ));
 }
 
+#[cfg(unix)]
+#[test]
+fn unreadable_note_does_not_block_live_reconciliation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut backend = Backend::start();
+    backend.send(backend.init(&[1]));
+    assert_eq!(backend.reply()["result"]["version"], 1);
+    backend.send(Backend::request(2, "workspace/watch", json!({})));
+    assert_eq!(backend.reply()["result"]["revision"], 1);
+    let unreadable = backend.root.join("unreadable.md");
+    fs::write(&unreadable, "# Locked").unwrap();
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+    // Privileged runners can read mode-000 files.
+    if fs::read(&unreadable).is_ok() {
+        return;
+    }
+    fs::write(backend.root.join("new.md"), "# New").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for id in 3.. {
+        backend.send(Backend::request(
+            id,
+            "workspace/watch",
+            json!({"paths":["new.md","unreadable.md"]}),
+        ));
+        let reply = backend.reply();
+        if reply["result"]["revision"] == 2 && reply["result"]["contains"] == json!([true, true]) {
+            assert_eq!(reply["result"]["stale"], false);
+            backend.send(Backend::request(id + 1, "workspace/refresh", json!({})));
+            assert_eq!(backend.reply()["error"]["code"], -32003);
+            backend.send(Backend::request(id + 2, "workspace/watch", json!({})));
+            assert_eq!(backend.reply()["result"]["documents"], 2);
+            break;
+        }
+        assert!(Instant::now() < deadline, "{reply}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
 #[test]
 fn bounded_frames_and_invalid_json_fail_closed() {
     let mut backend = Backend::start();

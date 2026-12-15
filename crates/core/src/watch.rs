@@ -15,13 +15,61 @@ use crate::{index::Index, workspace::Workspace};
 /// An in-flight scan can finish, but its results are discarded.
 pub struct Watcher {
     state: Arc<Mutex<State>>,
-    requests: Sender<Sender<io::Result<()>>>,
+    requests: Sender<RefreshRequest>,
+}
+
+/// Share the decision to cancel or publish one explicit refresh.
+#[derive(Clone, Default)]
+pub struct RefreshGate(Arc<Mutex<RefreshState>>);
+
+#[derive(Default, PartialEq)]
+enum RefreshState {
+    #[default]
+    Pending,
+    Cancelled,
+    Complete,
+}
+
+impl RefreshGate {
+    /// Cancel before publication. Once publication begins, completion wins.
+    pub fn cancel(&self) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if *state != RefreshState::Pending {
+            return false;
+        }
+        *state = RefreshState::Cancelled;
+        true
+    }
+}
+
+struct RefreshRequest {
+    gate: RefreshGate,
+    response: Sender<io::Result<Arc<Index>>>,
 }
 
 struct State {
     snapshot: Arc<Index>,
     revision: u64,
     last_error: Option<String>,
+}
+
+impl State {
+    fn publish(&mut self, candidate: io::Result<Option<Index>>) -> io::Result<Arc<Index>> {
+        match candidate {
+            Ok(replacement) => {
+                self.last_error = None;
+                if let Some(index) = replacement {
+                    self.revision += 1;
+                    self.snapshot = Arc::new(index);
+                }
+                Ok(Arc::clone(&self.snapshot))
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                Err(error)
+            }
+        }
+    }
 }
 
 impl Watcher {
@@ -38,24 +86,8 @@ impl Watcher {
             ));
         }
         let workspace = workspace.into();
-        let scan = move || Self::scan(&workspace, &exclusions);
+        let scan = move || Index::build(&workspace, &exclusions);
         Self::start_worker(scan()?, interval, scan)
-    }
-
-    /// Build a complete snapshot, rejecting a partial scan if a note could not be read.
-    pub fn scan(workspace: &Workspace, exclusions: &[PathBuf]) -> io::Result<Index> {
-        let index = Index::build(workspace, exclusions)?;
-        if let Some(error) = index
-            .diagnostics()
-            .iter()
-            .find(|error| error.code == "read_failed")
-        {
-            return Err(io::Error::other(format!(
-                "{}: {}",
-                error.path, error.message
-            )));
-        }
-        Ok(index)
     }
 
     fn start_worker(
@@ -68,13 +100,13 @@ impl Watcher {
             revision: 1,
             last_error: None,
         }));
-        let (requests, receiver) = mpsc::channel::<Sender<io::Result<()>>>();
+        let (requests, receiver) = mpsc::channel::<RefreshRequest>();
         let shared = Arc::downgrade(&state);
         thread::Builder::new()
             .name("igneous workspace".into())
             .spawn(move || loop {
-                let response = match receiver.recv_timeout(interval) {
-                    Ok(response) => Some(response),
+                let request = match receiver.recv_timeout(interval) {
+                    Ok(request) => Some(request),
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
@@ -92,28 +124,29 @@ impl Watcher {
                         .snapshot,
                 );
                 let candidate = candidate.map(|index| (*previous != index).then_some(index));
-                let result = {
-                    let mut state = shared
+                let publish = || {
+                    shared
                         .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    match candidate {
-                        Ok(replacement) => {
-                            state.last_error = None;
-                            if let Some(index) = replacement {
-                                state.revision += 1;
-                                state.snapshot = Arc::new(index);
-                            }
-                            Ok(())
-                        }
-                        Err(error) => {
-                            state.last_error = Some(error.to_string());
-                            Err(error)
-                        }
-                    }
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .publish(candidate)
                 };
-                drop(previous);
-                if let Some(response) = response {
-                    let _ = response.send(result);
+                if let Some(request) = request {
+                    let result = {
+                        let mut state = request
+                            .gate
+                            .0
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        if *state != RefreshState::Pending {
+                            Err(io::Error::new(ErrorKind::Interrupted, "refresh cancelled"))
+                        } else {
+                            *state = RefreshState::Complete;
+                            publish()
+                        }
+                    };
+                    let _ = request.response.send(result);
+                } else {
+                    let _ = publish();
                 }
             })?;
         Ok(Self { state, requests })
@@ -149,11 +182,20 @@ impl Watcher {
 
     /// Wait for a fresh scan. On a traversal failure the previous snapshot remains usable.
     pub fn refresh(&self) -> io::Result<()> {
-        let (respond, response) = mpsc::channel();
+        self.refresh_with(RefreshGate::default()).map(|_| ())
+    }
+
+    /// Wait for a fresh scan and return the snapshot it published. Cancellation
+    /// before publication leaves both the snapshot and its stale status unchanged.
+    pub fn refresh_with(&self, gate: RefreshGate) -> io::Result<Arc<Index>> {
+        let (send, receive) = mpsc::channel();
         self.requests
-            .send(respond)
+            .send(RefreshRequest {
+                gate,
+                response: send,
+            })
             .map_err(|_| io::Error::new(ErrorKind::BrokenPipe, "workspace worker stopped"))?;
-        response
+        receive
             .recv()
             .map_err(|_| io::Error::new(ErrorKind::BrokenPipe, "workspace worker stopped"))?
     }
@@ -162,6 +204,69 @@ impl Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelling_a_paused_refresh_discards_its_candidate_and_preserves_polling() {
+        let root = std::env::temp_dir().join(format!("igneous cancel scan {}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let candidates = {
+            std::fs::write(root.join("new.md"), "# New").unwrap();
+            let workspace = Workspace::resolve(&root, Some(&root), None).unwrap();
+            [
+                Index::build(&workspace, &[]).unwrap(),
+                Index::build(&workspace, &[]).unwrap(),
+            ]
+        };
+        std::fs::remove_dir_all(root).unwrap();
+        let mut candidates = candidates.into_iter();
+        let (started, running) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let watcher =
+            Watcher::start_worker(Index::default(), Duration::from_millis(200), move || {
+                if let Some(candidate) = candidates.next() {
+                    started.send(()).unwrap();
+                    blocked.recv().unwrap();
+                    Ok(candidate)
+                } else {
+                    Err(io::Error::other("end of fixture"))
+                }
+            })
+            .unwrap();
+        let gate = RefreshGate::default();
+        let (send, result) = mpsc::channel();
+        watcher
+            .requests
+            .send(RefreshRequest {
+                gate: gate.clone(),
+                response: send,
+            })
+            .unwrap();
+        let timeout = Duration::from_secs(3);
+        running.recv_timeout(timeout).unwrap();
+        assert!(gate.cancel());
+        release.send(()).unwrap();
+        assert_eq!(
+            result.recv_timeout(timeout).unwrap().unwrap_err().kind(),
+            ErrorKind::Interrupted
+        );
+        running.recv_timeout(timeout).unwrap();
+        assert_eq!(watcher.status().1, 1);
+        assert_eq!(*watcher.snapshot(), Index::default());
+        assert!(!watcher.status().2);
+        release.send(()).unwrap();
+        let expires = std::time::Instant::now() + timeout;
+        while watcher.status().1 == 1 {
+            assert!(
+                std::time::Instant::now() < expires,
+                "automatic poll did not publish"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(watcher
+            .snapshot()
+            .documents(crate::labels::Filter::default())
+            .any(|doc| doc.path == "new.md"));
+    }
 
     #[test]
     fn dropping_the_watcher_does_not_wait_for_io_or_run_a_queued_scan() {
@@ -175,10 +280,22 @@ mod tests {
         })
         .unwrap();
         let (first, first_result) = mpsc::channel();
-        watcher.requests.send(first).unwrap();
+        watcher
+            .requests
+            .send(RefreshRequest {
+                gate: RefreshGate::default(),
+                response: first,
+            })
+            .unwrap();
         running.recv_timeout(timeout).unwrap();
         let (queued, queued_result) = mpsc::channel();
-        watcher.requests.send(queued).unwrap();
+        watcher
+            .requests
+            .send(RefreshRequest {
+                gate: RefreshGate::default(),
+                response: queued,
+            })
+            .unwrap();
         assert_eq!(running.try_recv(), Err(mpsc::TryRecvError::Empty));
 
         let (dropped, done) = mpsc::channel();

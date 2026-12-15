@@ -25,12 +25,22 @@ local function release(state)
   active = nil
   close(state.deadline)
   close(state.poll)
+  vim.api.nvim_del_autocmd(state.exit_autocmd)
   return true
+end
+
+local function kill(state)
+  if not state.exited then
+    pcall(state.process.kill, state.process, 9)
+  end
 end
 
 local function fail(state, err)
   if release(state) then
-    pcall(state.process.kill, state.process, 9)
+    kill(state)
+    if state.status and state.on_background_error then
+      state.on_background_error(err)
+    end
     complete(state, nil, err)
   end
 end
@@ -188,7 +198,8 @@ local function drain(state)
   end
 end
 
-function M.refresh(executable, root, done)
+-- on_background_error, when supplied, reports one fatal failure of an established live session.
+function M.refresh(executable, root, done, on_background_error)
   if active then
     if active.done then
       done(nil, "backend refresh is already running")
@@ -196,6 +207,7 @@ function M.refresh(executable, root, done)
     end
     if active.executable == executable and active.root == root then
       active.done = done
+      active.on_background_error = on_background_error or active.on_background_error
       if not active.pending then
         refresh(active)
       end
@@ -203,7 +215,16 @@ function M.refresh(executable, root, done)
     end
     M.stop()
   end
-  local state = { executable = executable, root = root, id = 0, buffer = "", paths = {}, membership = {}, done = done }
+  local state = {
+    executable = executable,
+    root = root,
+    id = 0,
+    buffer = "",
+    paths = {},
+    membership = {},
+    done = done,
+    on_background_error = on_background_error,
+  }
   active = state
   local ok, process = pcall(vim.system, { executable }, {
     stdin = true,
@@ -229,7 +250,9 @@ function M.refresh(executable, root, done)
       end
     end,
   }, function(result)
+    state.exited = true
     vim.schedule(function()
+      close(state.exit_deadline)
       if active ~= state then
         return
       end
@@ -249,6 +272,10 @@ function M.refresh(executable, root, done)
     return
   end
   state.process = process
+  state.exit_autocmd = vim.api.nvim_create_autocmd("VimLeavePre", {
+    desc = "Close the Igneous backend on editor exit",
+    callback = M.stop,
+  })
   send(state, "initialize", { versions = { 1 }, root = root })
 end
 
@@ -273,8 +300,16 @@ end
 
 function M.stop()
   local state = active
-  if state and release(state) then
-    pcall(state.process.kill, state.process, 9)
+  if not state or not release(state) or state.exited then
+    return
+  end
+  -- EOF lets the backend discard pending work and stop its watcher.
+  if pcall(state.process.write, state.process, nil) then
+    state.exit_deadline = vim.defer_fn(function()
+      kill(state)
+    end, 1000)
+  else
+    kill(state)
   end
 end
 
