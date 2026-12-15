@@ -87,9 +87,17 @@ if order ~= "baseline" then
       vim.bo[buffer].buftype
     )
   )
+end
+-- Buffer and window switches can make the owner plugins recompute options.
+-- Check ownership after the workflow, then isolate the effect of teardown.
+local active_statusline, active_tabline = vim.o.statusline, vim.o.tabline
+assert(active_statusline:find("lualine", 1, true), active_statusline)
+assert(active_tabline:find("bufferline", 1, true), active_tabline)
+if order ~= "baseline" then
   require("igneous").teardown()
 end
 assert(mark_count(buffer) == 0)
-assert(vim.o.statusline == statusline and vim.o.tabline == tabline)
+assert(vim.o.statusline == active_statusline, "teardown changed Lualine's active statusline")
+assert(vim.o.tabline == active_tabline, "teardown changed Bufferline's active tabline")
 assert(vim.deep_equal(vim.fn.readfile(note), { "# Title", "", "- Item" }))
 print("G03 representative stack " .. order .. " passed")

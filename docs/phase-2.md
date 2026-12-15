@@ -130,3 +130,10 @@ before opening the fixture. Windows minimum lost an embedded Neovim channel
 and then failed to start Cargo with `0xC0000142` (DLL initialization failure).
 The attached-UI fixture now asks children to exit cleanly, with the
 existing forced stop as a fallback.
+
+Hosted run [49474218503](https://github.com/danielPrice01/Igneous/actions/runs/49474218503)
+tested `47a14db5efb3ab2f343787a7cb9f14202f272f37`: both Windows lanes,
+both Ubuntu lanes and minimum macOS passed. Current macOS passed the main
+verifier; its representative owner fixture failed comparing option values
+across buffer switches. The follow-up verifies Lualine and Bufferline
+ownership after those switches and compares exact values across teardown.
