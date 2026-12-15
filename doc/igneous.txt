@@ -35,7 +35,7 @@ Configuration is optional. To apply the defaults explicitly: >lua
 `filetypes` is a list of exact filetype names. An empty list matches no
 buffers. Add a filetype only if its contents can be parsed as Markdown.
 `backend` is the executable name on $PATH, a path to the executable, or
-`false` to disable backend refresh. It does not affect rendering.
+`false` to disable workspace refresh and graphs. It does not affect rendering.
 `cli` is the executable name or path used for tag editing, or `false`
 to disable it. It does not affect rendering or workspace refresh.
 
@@ -72,7 +72,8 @@ COMMANDS                                                    *igneous-commands*
                         window. MODE is `unicode` (default) or `ascii`.
                         All indexed notes appear, including isolated notes.
                         Arrows point from a note to its resolved targets.
-                        Close the split with `:close`.
+                        Requires a graph-capable backend. Close the split
+                        with `:close`.
 
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.

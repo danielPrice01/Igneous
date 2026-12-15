@@ -56,7 +56,17 @@ vim.cmd.close()
 assert(not api.nvim_buf_is_valid(buf) and not api.nvim_win_is_valid(window))
 vim.fn.writefile({ "# Added while the backend stays active" }, "new.md")
 window, buf = graph(nil, "→", true)
+local reentered = false
+api.nvim_create_autocmd("BufWinLeave", {
+  buffer = buf,
+  once = true,
+  callback = function()
+    reentered = true
+    igneous.teardown()
+  end,
+})
 igneous.teardown()
+assert(reentered, "Graph teardown did not exercise BufWinLeave")
 assert(vim.fn.exists(":IgneousGraph") == 0)
 assert(not api.nvim_buf_is_valid(buf) and not api.nvim_win_is_valid(window))
 assert(api.nvim_get_current_win() == source_window)

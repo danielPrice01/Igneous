@@ -143,7 +143,7 @@ Use `enabled = false` to disable rendering everywhere. `filetypes` is a list of 
 
 Build the optional backend with `cargo build --locked -p igneous-backend`.
 Put it on `PATH`, set `backend` to the executable path, or set `backend = false`
-to disable refresh. Tag editing uses the `igneous` executable on `PATH`; set
+to disable refresh and graphs. Tag editing uses the `igneous` executable on `PATH`; set
 `cli` to its path or `false` to disable tag edits. Teardown stops the live
 index and pending tag edits and removes Igneous's commands.
 On native `:write`, the tag edit checks for stale content before saving.

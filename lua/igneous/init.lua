@@ -277,10 +277,8 @@ function M.teardown()
     tags.stop(true)
     tags = nil
   end
-  if graph_view then
-    graph_view.teardown()
-    graph_view = nil
-  end
+  local closing_graph = graph_view
+  graph_view = nil
   local commands = api.nvim_get_commands({})
   for name, original in pairs(registered_commands) do
     local current = commands[name]
@@ -303,6 +301,10 @@ function M.teardown()
     if not ok then
       record_error(err)
     end
+  end
+  -- Closing a split can run user hooks that call teardown again.
+  if closing_graph then
+    closing_graph.teardown()
   end
 end
 
