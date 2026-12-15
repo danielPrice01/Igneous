@@ -6,6 +6,7 @@ pub enum Command {
     Doctor,
     Refresh,
     List,
+    Graph,
     Tags,
     Inspect,
     Validate,
@@ -29,6 +30,12 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
         "list",
         " [FILTER ...]",
         "List documents in path order",
+    ),
+    (
+        Command::Graph,
+        "graph",
+        " [FILTER ...]",
+        "Show documents and directed links",
     ),
     (Command::Tags, "tags", "", "List distinct labels"),
     (
@@ -86,7 +93,7 @@ pub fn help(command: Option<Command>) -> String {
             let mut text = format!(
                 "{description}\n\nUsage: igneous [--workspace DIR] [--json] {name}{arguments}\n       igneous {name} --help\n\n{GLOBAL}"
             );
-            if matches!(command, Command::List) {
+            if matches!(command, Command::List | Command::Graph) {
                 text.push('\n');
                 text.push_str(FILTERS);
             }
@@ -106,7 +113,7 @@ pub fn parse(
     machine: &mut bool,
 ) -> Result<Action, String> {
     let mut root = None;
-    let command = loop {
+    let (command, name) = loop {
         let argument = argv.next().ok_or("expected a command; use --help")?;
         match argument.to_str() {
             Some("--workspace") if root.is_none() => {
@@ -136,7 +143,7 @@ pub fn parse(
             Some(name) => {
                 break COMMANDS
                     .iter()
-                    .find_map(|(command, label, ..)| (*label == name).then_some(*command))
+                    .find_map(|(command, label, ..)| (*label == name).then_some((*command, *label)))
                     .ok_or_else(|| format!("unknown command or global option: {name}"))?
             }
             None => return Err("command must be Unicode".into()),
@@ -153,16 +160,16 @@ pub fn parse(
         return Ok(Action::Help(Some(command)));
     }
     match command {
-        Command::List => {
+        Command::List | Command::Graph => {
             while let Some(flag) = arguments.next() {
                 let values = match flag.to_str() {
                     Some("--tag-all") => &mut options.all,
                     Some("--tag-any") => &mut options.any,
                     Some("--exclude-tag") => &mut options.exclude,
                     _ => {
-                        return Err(
-                            "list accepts only --tag-all, --tag-any and --exclude-tag".into()
-                        )
+                        return Err(format!(
+                            "{name} accepts only --tag-all, --tag-any and --exclude-tag"
+                        ));
                     }
                 };
                 let tag = arguments

@@ -14,12 +14,12 @@ igneous COMMAND --help
 igneous [--workspace DIR] [--json] doctor
 igneous [--workspace DIR] [--json] refresh
 igneous [--workspace DIR] [--json] list [FILTER ...]
+igneous [--workspace DIR] [--json] graph [FILTER ...]
 igneous [--workspace DIR] [--json] tags
 igneous [--workspace DIR] [--json] inspect PATH
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous [--workspace DIR] [--json] search QUERY [FILTER ...]
 igneous [--workspace DIR] [--json] grep TEXT [FILTER ...]
-igneous [--workspace DIR] [--json] graph [FILTER ...]
 igneous [--workspace DIR] tui
 ```
 
@@ -35,20 +35,30 @@ and cannot escape. Use `--` before a note path starting with a hyphen.
 | `doctor` | `checks`: array of `{name,ok,message}` for relevant local capabilities |
 | `refresh` | `documents`: integer count after a fresh complete scan; no persistent effect on editor sessions |
 | `list` | `documents`: array of `{path,title,tags}` ordered by relative path |
+| `graph` | `nodes`: array of relative paths; `edges`: array of unique directed `{from,to}` pairs between retained nodes |
 | `tags` | `tags`: array of distinct label strings in bytewise UTF-8 order |
 | `inspect` | `path`, `metadata` (object or null), `diagnostics` as in [note format](metadata.md) |
 | `validate` | `diagnostics` for one note or all notes; an empty array is valid |
 
-Filters are `--tag-all TAG`, `--tag-any TAG`, `--exclude-tag TAG`; each takes one exact label and may repeat. Require every all-label, at least one any-label if supplied, and no excluded label. Omit all three to clear filters. Empty result sets are successful. Paths use `/` in output; deterministic path ordering compares unmodified UTF-8 bytes. List titles fall back to filename stem.
+`list` and `graph` accept `--tag-all TAG`, `--tag-any TAG`, and `--exclude-tag TAG`.
+Each takes one exact, case-sensitive label and may repeat. Require every
+all-label, at least one any-label if supplied, and no excluded label. Omit all
+three to clear filters. Empty result sets are successful. Paths use `/` in
+output; deterministic path ordering compares unmodified UTF-8 bytes. List
+titles fall back to filename stem.
 
-Search, grep, graph, backlinks, duplicate detection and interactive browsing
+`graph` includes isolated notes. Edges represent resolved explicit links and
+are ordered by `from` path then `to` path. Both endpoints must match the
+filters. Cycles are represented by their individual edges. In human output,
+the graph lists nodes and then edges as `from -> to`.
+
+Search, grep, backlinks, duplicate detection and interactive browsing
 are not public CLI commands in this slice.
 
 | Planned command | Proposed success `data` or behavior |
 | --- | --- |
 | `search` | `documents`: same rows as list, fuzzy title/path matches in descending relevance then path order |
 | `grep` | `matches`: array of `{path,line,text}` for case-sensitive literal substrings, ordered by path then 1-based line |
-| `graph` | `nodes`: relative paths; `edges`: unique directed `{from,to}` pairs between retained nodes |
 | `tui` | Interactive terminal browsing, requires a terminal; no machine output mode |
 
 Planned search queries and grep text must be nonempty.

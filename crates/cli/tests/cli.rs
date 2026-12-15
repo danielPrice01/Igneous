@@ -59,11 +59,17 @@ fn inventory_help_and_version_do_not_need_a_workspace() {
     let help = fixture.cli(&["--help"]);
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
-    for command in ["doctor", "refresh", "list", "tags", "inspect", "validate"] {
+    for command in [
+        "doctor", "refresh", "list", "graph", "tags", "inspect", "validate",
+    ] {
         assert!(help
             .lines()
             .any(|line| line.starts_with(&format!("  {command} "))));
         assert!(fixture.cli(&[command, "--help"]).status.success());
+    }
+    let graph_help = String::from_utf8(fixture.cli(&["graph", "--help"]).stdout).unwrap();
+    for filter in ["--tag-all TAG", "--tag-any TAG", "--exclude-tag TAG"] {
+        assert!(graph_help.contains(filter));
     }
     assert_eq!(fixture.machine(2, &["--help"])["code"], "usage");
     assert_eq!(fixture.machine(2, &["search"])["code"], "usage");
@@ -178,7 +184,7 @@ fn unreadable_notes_make_workspace_wide_results_fail() {
     fs::set_permissions(&note, fs::Permissions::from_mode(0o000)).unwrap();
     // Privileged test runners may still be able to read mode-000 files.
     if fs::read(&note).is_err() {
-        for command in ["list", "tags", "refresh", "validate"] {
+        for command in ["list", "graph", "tags", "refresh", "validate"] {
             assert_eq!(fixture.machine(3, &[command])["code"], "io");
         }
         assert_eq!(fixture.machine(3, &["inspect", "locked.md"])["code"], "io");
@@ -264,6 +270,90 @@ fn read_only_workflow_filters_inspects_validates_and_refreshes() {
         run(0, &["list", "--tag-all", "new"])["documents"][0]["path"],
         "old.md"
     );
+}
+
+#[test]
+fn graph_filters_a_directed_snapshot_without_changing_notes() {
+    let fixture = Fixture::new();
+    let empty = json!({"nodes":[],"edges":[]});
+    assert_eq!(fixture.machine(0, &["graph"]), empty);
+
+    let notes = [
+        ("風.md", "---\ntags: [paper, read, systems]\n---\n# Isolated"),
+        (
+            "a.md",
+            "---\ntags: [paper, read, systems]\n---\n[b](b.md) [archived](c.md) [missing](missing.md)",
+        ),
+        ("b.md", "---\ntags: [paper, read, io]\n---\n[a](a.md)"),
+        (
+            "c.md",
+            "---\ntags: [paper, read, systems, archived]\n---\n",
+        ),
+        ("d.md", "---\ntags: [paper, read, io, draft]\n---\n[a](a.md)"),
+        ("e.md", "---\ntags: [paper, systems]\n---\n"),
+        ("f.md", "---\ntags: [paper, read, Systems]\n---\n"),
+        ("g.md", "# Untagged"),
+    ];
+    for (path, source) in notes {
+        fs::write(fixture.0.join(path), source).unwrap();
+    }
+
+    assert_eq!(
+        fixture.machine(
+            0,
+            &[
+                "--workspace",
+                ".",
+                "graph",
+                "--tag-all",
+                "paper",
+                "--tag-all",
+                "read",
+                "--tag-any",
+                "systems",
+                "--tag-any",
+                "io",
+                "--exclude-tag",
+                "archived",
+                "--exclude-tag",
+                "draft",
+            ],
+        ),
+        json!({
+            "nodes":["a.md","b.md","風.md"],
+            "edges":[{"from":"a.md","to":"b.md"},{"from":"b.md","to":"a.md"}],
+        }),
+    );
+    assert_eq!(fixture.machine(0, &["graph", "--tag-any", "absent"]), empty);
+    assert_eq!(
+        fixture.machine(0, &["graph"]),
+        json!({
+            "nodes":["a.md","b.md","c.md","d.md","e.md","f.md","g.md","風.md"],
+            "edges":[
+                {"from":"a.md","to":"b.md"},{"from":"a.md","to":"c.md"},
+                {"from":"b.md","to":"a.md"},{"from":"d.md","to":"a.md"},
+            ],
+        }),
+    );
+    let output = fixture.cli(&["graph"]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.lines().any(|line| line.trim() == "風.md"));
+    assert!(text.lines().any(|line| line.trim() == "a.md -> c.md"));
+    assert!(!text.contains("c.md -> a.md"));
+    for args in [
+        &["graph", "--tag-all"][..],
+        &["graph", "--tag-any", " spaced "],
+        &["graph", "--exclude-tag", ""],
+        &["graph", "unexpected"],
+    ] {
+        assert_eq!(fixture.machine(2, args)["code"], "usage");
+    }
+    for (path, source) in notes {
+        assert_eq!(fs::read(fixture.0.join(path)).unwrap(), source.as_bytes());
+    }
+    assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), notes.len());
 }
 
 #[test]

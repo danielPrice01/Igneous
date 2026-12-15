@@ -14,7 +14,7 @@ with Markdown files and an editor.
 Use `igneous --version` to identify the executable. From a source checkout, build
 it with Rust 1.85 or newer using `cargo build --locked -p igneous`; the binary is
 in Cargo's target directory. There are no aliases, interactive launch commands,
-or public search, graph, backlinks, related-note, duplicate-detection or write
+or public search, backlinks, related-note, duplicate-detection or write
 commands in this release.
 
 ### Syntax
@@ -29,6 +29,8 @@ igneous [--workspace DIR] [--json] refresh
 igneous refresh --help
 igneous [--workspace DIR] [--json] list [FILTER ...]
 igneous list --help
+igneous [--workspace DIR] [--json] graph [FILTER ...]
+igneous graph --help
 igneous [--workspace DIR] [--json] tags
 igneous tags --help
 igneous [--workspace DIR] [--json] inspect PATH
@@ -44,6 +46,7 @@ igneous validate --help
 | `doctor` | Check workspace access and scanning; returns `checks` with `name`, `ok` and `message`. |
 | `refresh` | Scan again and return the integer `documents` count. The process keeps no persistent index and does not refresh an editor session. |
 | `list` | Return `documents` ordered by UTF-8 path, each with `path`, `title`, and `tags`. Title falls back to the filename stem. An empty result succeeds. |
+| `graph` | Return `nodes`, an array of relative paths including isolated notes, and `edges`, an array of unique directed `{from,to}` pairs for resolved explicit links between retained nodes. Nodes are ordered by UTF-8 path and edges by `from` then `to`. An empty graph succeeds. |
 | `tags` | Return all distinct `tags` in UTF-8 byte order. |
 | `inspect PATH` | Return `path`, decoded `metadata` and `diagnostics`. A readable note with malformed frontmatter can still be inspected; its `metadata` is `null`. Absent frontmatter produces `{}`. |
 | `validate [PATH]` | Return `diagnostics` for the specified note, or for all indexed notes if `PATH` is omitted. Warnings alone succeed. |
@@ -66,16 +69,18 @@ does not read a workspace configuration file. Windows currently requires a local
 drive path. `PATH` is a workspace-relative note identifier; use `--` before a
 positional path starting with `-`. Quote arguments containing spaces.
 
-`list` accepts repeatable filters. `--tag-all TAG` requires every supplied label,
+`list` and `graph` accept repeatable filters. `--tag-all TAG` requires every supplied label,
 `--tag-any TAG` requires at least one if present, and `--exclude-tag TAG`
-rejects any matching label. These conditions combine. With no filters, all notes
-match. Labels are exact and case-sensitive; `systems/io` does not match `systems`.
+rejects any matching label. These conditions combine. Omit all filters to
+clear them and include every note. Both endpoints of a graph edge must match.
+Labels are exact and case-sensitive; `systems/io` does not match `systems`.
 
 Output defaults to human-readable text. `--json` returns one UTF-8 JSON object
 and a newline, with `schema_version: 1` and `ok: true, data` on success or
 `ok: false, error` on failure. The error contains `code` and `message`, plus
 `details` for validation and failed doctor checks. Help and version reject
 JSON mode. The commands are read-only and do not initialize vaults or edit notes.
+Human graph output lists nodes and then edges as `from -> to`.
 
 | Exit | Meaning |
 | --- | --- |
@@ -101,11 +106,13 @@ when using a shell.
 [
   ["igneous", "--help"],
   ["igneous", "list", "--help"],
+  ["igneous", "graph", "--help"],
   ["igneous", "--version"],
   ["igneous", "--workspace", "notes", "--json", "doctor"],
   ["igneous", "--workspace", "notes", "--json", "refresh"],
   ["igneous", "--workspace", "notes", "--json", "tags"],
   ["igneous", "--workspace", "notes", "--json", "list", "--tag-all", "systems"],
+  ["igneous", "--workspace", "notes", "--json", "graph", "--tag-all", "systems"],
   ["igneous", "--workspace", "notes", "--json", "inspect", "papers/example.md"],
   ["igneous", "--workspace", "notes", "--json", "validate", "papers/example.md"]
 ]

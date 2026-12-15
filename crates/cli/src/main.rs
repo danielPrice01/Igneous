@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use args::{Action, Command, Options};
+use igneous_core::graph::Graph;
 use igneous_core::index::{Diagnostic, Index};
 use igneous_core::labels::Filter;
 use igneous_core::metadata::Value as Metadata;
@@ -161,16 +162,20 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                 vec![format!("{count} documents")],
             ))
         }
-        Command::List => {
+        Command::List | Command::Graph => {
             let all: Vec<_> = options.all.iter().map(String::as_str).collect();
             let any: Vec<_> = options.any.iter().map(String::as_str).collect();
             let exclude: Vec<_> = options.exclude.iter().map(String::as_str).collect();
+            let filter = Filter {
+                all: &all,
+                any: &any,
+                exclude: &exclude,
+            };
+            if command == Command::Graph {
+                return Ok(graph_report(Graph::filtered(&index, filter)));
+            }
             let (documents, lines): (Vec<_>, Vec<_>) = index
-                .documents(Filter {
-                    all: &all,
-                    any: &any,
-                    exclude: &exclude,
-                })
+                .documents(filter)
                 .map(|doc| {
                     (
                         json!({"path":doc.path,"title":doc.title,"tags":doc.tags}),
@@ -189,6 +194,22 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
         }
         Command::Inspect | Command::Validate => inspect(&index, command, options.path.as_deref()),
     }
+}
+
+fn graph_report(graph: Graph<'_>) -> Report {
+    let nodes: Vec<_> = graph.nodes.iter().map(|node| node.path.as_str()).collect();
+    let mut lines = vec![format!("Nodes ({}):", nodes.len())];
+    lines.extend(nodes.iter().map(|path| format!("  {path}")));
+    lines.push(format!("Edges ({}):", graph.edges.len()));
+    let edges: Vec<_> = graph
+        .edges
+        .iter()
+        .map(|edge| {
+            lines.push(format!("  {} -> {}", edge.from, edge.to));
+            json!({"from":edge.from,"to":edge.to})
+        })
+        .collect();
+    (json!({"nodes":nodes,"edges":edges}), lines)
 }
 
 fn inspect(index: &Index, command: Command, path: Option<&str>) -> Result<Report, Failure> {
