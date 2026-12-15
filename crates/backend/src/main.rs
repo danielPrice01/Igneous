@@ -9,6 +9,7 @@ use std::sync::{
 use std::time::Duration;
 
 use igneous_core::{
+    graph::Graph,
     index::Index,
     labels::Filter,
     watch::{RefreshGate, Watcher},
@@ -156,9 +157,10 @@ impl<W: Write> Session<W> {
         }
         match method {
             "initialize" => self.error(Some(id), -32002, "already initialized")?,
-            "workspace/refresh" | "shutdown" if !params.is_empty() => {
+            "workspace/graph" | "workspace/refresh" | "shutdown" if !params.is_empty() => {
                 self.error(Some(id), -32602, "expected empty params")?;
             }
+            "workspace/graph" => self.graph(id)?,
             "workspace/refresh" => self.enqueue(id, Work::Refresh)?,
             "workspace/watch" => {
                 if let Some(paths) = watch_paths(params) {
@@ -223,9 +225,28 @@ impl<W: Write> Session<W> {
         }
         self.result(
             id,
-            json!({"version":1,"methods":["shutdown","workspace/refresh","workspace/watch"]}),
+            json!({"version":1,"methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"]}),
         )?;
         Ok(true)
+    }
+
+    fn graph(&mut self, id: u32) -> io::Result<()> {
+        let live = self.watcher.as_ref().map(|watcher| watcher.snapshot());
+        let Some(snapshot) = live.as_deref().or(self.snapshot.as_deref()) else {
+            return self.error(
+                Some(id),
+                -32002,
+                "no workspace snapshot; watch or refresh first",
+            );
+        };
+        let graph = Graph::from_index(snapshot);
+        let nodes: Vec<_> = graph.nodes.iter().map(|document| &document.path).collect();
+        let edges: Vec<_> = graph
+            .edges
+            .iter()
+            .map(|edge| json!({"from":edge.from,"to":edge.to}))
+            .collect();
+        self.result(id, json!({"nodes":nodes,"edges":edges}))
     }
 
     fn enqueue(&mut self, id: u32, work: Work) -> io::Result<()> {

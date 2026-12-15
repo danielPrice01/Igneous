@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -71,6 +72,13 @@ impl Backend {
     fn reply(&self) -> Value {
         self.replies.recv_timeout(Duration::from_secs(5)).unwrap()
     }
+
+    fn call(&mut self, id: u32, method: &str, params: Value) -> Value {
+        self.send(Self::request(id, method, params));
+        let reply = self.reply();
+        assert_eq!(reply["id"], id);
+        reply
+    }
 }
 
 impl Drop for Backend {
@@ -91,7 +99,7 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
     let reply = backend.reply();
     assert_eq!(
         reply,
-        json!({"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/refresh","workspace/watch"]}})
+        json!({"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"]}})
     );
     fs::write(backend.root.join("one.md"), "# One").unwrap();
     let refresh = Backend::request(2, "workspace/refresh", json!({}));
@@ -113,6 +121,125 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
         backend.replies.recv_timeout(Duration::from_secs(5)),
         Err(mpsc::RecvTimeoutError::Disconnected)
     ));
+}
+
+#[test]
+fn graph_requires_a_committed_snapshot_and_empty_params() {
+    let mut backend = Backend::start();
+    backend.send(backend.init(&[1]));
+    assert_eq!(backend.reply()["result"]["version"], 1);
+    assert_eq!(
+        backend.call(2, "workspace/graph", json!({"tags":["example"]}))["error"]["code"],
+        -32602
+    );
+    assert_eq!(
+        backend.call(3, "workspace/graph", json!({}))["error"]["code"],
+        -32002
+    );
+    assert_eq!(
+        backend.call(4, "workspace/refresh", json!({}))["result"],
+        json!({"documents":0})
+    );
+    assert_eq!(
+        backend.call(5, "workspace/graph", json!({}))["result"],
+        json!({"nodes":[],"edges":[]})
+    );
+}
+
+#[test]
+fn graph_uses_refresh_then_the_latest_committed_watcher_snapshot() {
+    let mut backend = Backend::start();
+    backend.send(backend.init(&[1]));
+    assert_eq!(backend.reply()["result"]["version"], 1);
+
+    let folder = backend.root.join("notes");
+    fs::create_dir(&folder).unwrap();
+    let source = backend.root.join("z.md");
+    let target = folder.join("風.md");
+    let original = "[target](notes/風.md)\n[duplicate](notes/風.md#target)\n[missing](missing.md)";
+    fs::write(&source, original).unwrap();
+    fs::write(&target, "# Target").unwrap();
+    fs::write(
+        backend.root.join("a.md"),
+        "[target](notes/風.md)\n[z](z.md)",
+    )
+    .unwrap();
+    fs::write(backend.root.join("isolated.md"), "# Isolated").unwrap();
+
+    assert_eq!(
+        backend.call(2, "workspace/refresh", json!({}))["result"]["documents"],
+        4
+    );
+    // Changes on disk aren't visible before a refresh or watcher publication.
+    fs::write(&target, "# Target\n[back](../z.md)").unwrap();
+    assert_eq!(
+        backend.call(3, "workspace/graph", json!({}))["result"],
+        json!({
+            "nodes":["a.md","isolated.md","notes/風.md","z.md"],
+            "edges":[
+                {"from":"a.md","to":"notes/風.md"},
+                {"from":"a.md","to":"z.md"},
+                {"from":"z.md","to":"notes/風.md"}
+            ]
+        })
+    );
+
+    assert_eq!(
+        backend.call(4, "workspace/watch", json!({}))["result"]["revision"],
+        1
+    );
+    assert_eq!(
+        backend.call(5, "workspace/graph", json!({}))["result"]["edges"][2],
+        json!({"from":"notes/風.md","to":"z.md"})
+    );
+
+    fs::remove_file(&target).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for id in 6.. {
+        let reply = backend.call(id, "workspace/graph", json!({}));
+        assert!(reply.get("error").is_none(), "{reply}");
+        if reply["result"]["nodes"] == json!(["a.md", "isolated.md", "z.md"]) {
+            assert_eq!(
+                reply["result"]["edges"],
+                json!([{"from":"a.md","to":"z.md"}])
+            );
+            break;
+        }
+        assert!(Instant::now() < deadline, "{reply}");
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert_eq!(fs::read_to_string(source).unwrap(), original);
+}
+
+#[test]
+fn graph_response_over_the_frame_limit_is_a_structured_error() {
+    let mut backend = Backend::start();
+    backend.send(backend.init(&[1]));
+    assert_eq!(backend.reply()["result"]["version"], 1);
+
+    // Distinct links between every pair produce over 1 MiB with modest files.
+    let paths: Vec<_> = (0..96)
+        .map(|number| format!("{:060}-{number}.md", 0))
+        .collect();
+    for from in &paths {
+        let mut links = String::new();
+        for to in paths.iter().filter(|to| *to != from) {
+            writeln!(links, "[note]({to})").unwrap();
+        }
+        fs::write(backend.root.join(from), links).unwrap();
+    }
+    assert_eq!(
+        backend.call(2, "workspace/refresh", json!({}))["result"]["documents"],
+        paths.len()
+    );
+    assert_eq!(
+        backend.call(3, "workspace/graph", json!({}))["error"],
+        json!({"code":-32005,"message":"response exceeds byte limit"})
+    );
+    assert_eq!(
+        backend.call(4, "shutdown", json!({})),
+        json!({"jsonrpc":"2.0","id":4,"result":null})
+    );
 }
 
 #[test]
