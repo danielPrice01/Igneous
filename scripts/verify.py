@@ -26,6 +26,7 @@ RUST_TESTS = {
     "B04": ("labels",),
     "B05": ("index",),
     "B06": ("watch",),
+    "C01": ("graph",),
     "C05": ("links",),
     "C06": ("links",),
     "F01": ("cli",),
