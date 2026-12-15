@@ -27,6 +27,7 @@ RUST_TESTS = {
     "B05": ("index",),
     "B06": ("watch",),
     "C01": ("graph",),
+    "C04": ("graph",),
     "C05": ("links",),
     "C06": ("links",),
     "F01": ("cli",),
@@ -174,6 +175,9 @@ def run(selector, directory, feature):
         if selector == "graph":
             headless(ROOT / "tests/phase3/graph.lua", workspace, ROOT, executable)
             headless(ROOT / "tests/phase3/graph_colors.lua", workspace, ROOT)
+            local_workspace = directory / "local notes"
+            local_workspace.mkdir()
+            headless(ROOT / "tests/phase3/local_graph.lua", local_workspace, ROOT, executable)
             return
         headless(ROOT / "tests/phase2/backend.lua", workspace, ROOT, executable)
         live_workspace = directory / "live notes"

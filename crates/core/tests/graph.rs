@@ -148,3 +148,99 @@ fn keeps_isolated_notes_and_only_resolved_directed_edges() {
         assert_eq!(fs::read(fixture.0.join(name)).unwrap(), source.as_bytes());
     }
 }
+
+#[test]
+fn local_graph_keeps_both_directions_and_all_edges_within_one_hop() {
+    let fixture = Fixture::new();
+    for (name, source) in [
+        ("second.md", "[incoming](incoming.md)"),
+        (
+            "outgoing.md",
+            "# Target\n\n[incoming](incoming.md) [second](second.md)",
+        ),
+        ("incoming.md", "[center](center.md)"),
+        (
+            "excluded.md",
+            "---\ntags: [archived]\n---\n[center](center.md)",
+        ),
+        (
+            "center.md",
+            "[outgoing](outgoing.md) [heading](outgoing.md#target) \
+             [reciprocal](reciprocal.md) [excluded](excluded.md) [missing](missing.md)",
+        ),
+        ("reciprocal.md", "[center](center.md) [self](reciprocal.md)"),
+    ] {
+        fs::write(fixture.0.join(name), source).unwrap();
+    }
+
+    let index = fixture.index();
+    let graph = Graph::local(
+        &index,
+        "center.md",
+        Filter {
+            exclude: &["archived"],
+            ..Filter::default()
+        },
+    )
+    .unwrap();
+    let paths: Vec<_> = graph.nodes.iter().map(|node| node.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["center.md", "incoming.md", "outgoing.md", "reciprocal.md"]
+    );
+    let edges: Vec<_> = graph
+        .edges
+        .iter()
+        .map(|edge| (edge.from, edge.to))
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            ("center.md", "outgoing.md"),
+            ("center.md", "reciprocal.md"),
+            ("incoming.md", "center.md"),
+            ("outgoing.md", "incoming.md"),
+            ("reciprocal.md", "center.md"),
+            ("reciprocal.md", "reciprocal.md"),
+        ]
+    );
+}
+
+#[test]
+fn local_graph_requires_an_exact_retained_path_and_keeps_an_isolated_center() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.0.join("notes")).unwrap();
+    fs::write(
+        fixture.0.join("notes/Isolated.md"),
+        "---\ntags: [paper]\n---\n# Isolated",
+    )
+    .unwrap();
+    let index = fixture.index();
+
+    let graph = Graph::local(&index, "notes/Isolated.md", Filter::default()).unwrap();
+    assert_eq!(graph.nodes.len(), 1);
+    assert_eq!(graph.nodes[0].path, "notes/Isolated.md");
+    assert!(graph.edges.is_empty());
+
+    for path in [
+        "missing.md",
+        "Isolated.md",
+        "notes/isolated.md",
+        "./notes/Isolated.md",
+        "notes\\Isolated.md",
+    ] {
+        assert!(
+            Graph::local(&index, path, Filter::default()).is_none(),
+            "{path}"
+        );
+    }
+    assert!(Graph::local(
+        &index,
+        "notes/Isolated.md",
+        Filter {
+            exclude: &["paper"],
+            ..Filter::default()
+        },
+    )
+    .is_none());
+}

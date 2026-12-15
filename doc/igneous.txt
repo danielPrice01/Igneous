@@ -92,6 +92,17 @@ COMMANDS                                                    *igneous-commands*
                           :IgneousGraph ascii {"all":["systems"],"exclude":["archived"]}
 <
 
+                                                             *:IgneousLocalGraph*
+:IgneousLocalGraph [MODE] [FILTERS_JSON]
+                        Open the current indexed note and its one-hop
+                        incoming and outgoing neighbors in a graph split.
+                        From a graph split, place the cursor on a note or
+                        link row to center on that note in the same workspace.
+                        Uses the same modes and filters as `:IgneousGraph`.
+                        Edges among neighbors are included. The center must
+                        pass the filters. Requires local graph support in
+                        the backend. Close with `:close`.
+
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.
 

@@ -105,7 +105,7 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
             "result":{
                 "version":1,
                 "methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"],
-                "capabilities":{"graph_labels":true}
+                "capabilities":{"graph_labels":true,"graph_center":true}
             }
         })
     );
@@ -393,6 +393,61 @@ fn graph_labels_reject_non_boolean_parameters() {
             json!({"code":-32602,"message":"include_labels must be a boolean"})
         );
     }
+}
+
+#[test]
+fn graph_can_center_on_an_exact_indexed_note() {
+    let mut backend = Backend::start();
+    for (name, source) in [
+        ("a space.md", "---\ntags: [paper]\n---\n[b](b.md)"),
+        ("b.md", "[c](c.md)"),
+        ("c.md", "[a](<a space.md>) [far](far.md)"),
+        ("far.md", "# Far"),
+    ] {
+        fs::write(backend.root.join(name), source).unwrap();
+    }
+    backend.send(backend.init(&[1]));
+    assert_eq!(
+        backend.reply()["result"]["capabilities"]["graph_center"],
+        true
+    );
+    assert_eq!(
+        backend.call(2, "workspace/refresh", json!({}))["result"]["documents"],
+        4
+    );
+    assert_eq!(
+        backend.call(
+            3,
+            "workspace/graph",
+            json!({"center":"a space.md","include_labels":true})
+        )["result"],
+        json!({
+            "nodes":["a space.md","b.md","c.md"],
+            "edges":[{"from":"a space.md","to":"b.md"},{"from":"b.md","to":"c.md"},{"from":"c.md","to":"a space.md"}],
+            "labels":{"a space.md":"paper"}
+        })
+    );
+    for (id, center) in [(4, "a space.md"), (5, "missing.md")] {
+        assert_eq!(
+            backend.call(
+                id,
+                "workspace/graph",
+                json!({"center":center,"exclude":["paper"]})
+            )["error"]["code"],
+            -32006
+        );
+    }
+    assert_eq!(
+        backend.call(6, "workspace/graph", json!({"center":null}))["error"]["code"],
+        -32602
+    );
+    assert_eq!(
+        backend.call(7, "workspace/graph", json!({}))["result"]["nodes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
 }
 
 #[test]

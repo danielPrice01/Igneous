@@ -62,6 +62,13 @@ request also accepts an optional boolean `include_labels`. When true,
 order. Unlabeled paths are omitted. Omitting the flag or passing false
 preserves the original response with no `labels` field.
 
+If `initialize` advertises `capabilities.graph_center: true`, the optional
+`center` string selects a local graph by exact workspace-relative path.
+Apply label filters first, then keep the center and its incoming and
+outgoing one-hop neighbors, including all explicit edges among those notes.
+An isolated center is a one-node graph. Return `-32006` if the path is not
+in the filtered snapshot, or `-32602` for an empty or non-string center.
+
 `shutdown` stops acceptance of work, cancels outstanding requests, sends their terminal replies before its own reply, flushes and exits. On stdin EOF terminate without waiting for more data. On disconnect, the client fails pending requests, discards partial frames and never matches an old reply against a restarted child.
 
 Cancellation is a notification; for example:

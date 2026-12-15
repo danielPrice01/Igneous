@@ -12,13 +12,13 @@ local function label_group(label)
   return palette[hash % #palette + 1]
 end
 
-function M.options(args)
+function M.options(args, command)
   local mode, raw = "unicode", vim.trim(args)
   if raw ~= "" and raw:sub(1, 1) ~= "{" then
     mode, raw = raw:match("^(%S+)%s*(.*)$")
   end
   if mode ~= "unicode" and mode ~= "ascii" then
-    return nil, "expected :IgneousGraph [unicode|ascii] [FILTERS_JSON]"
+    return nil, ("expected :%s [unicode|ascii] [FILTERS_JSON]"):format(command)
   end
   if raw == "" then
     return mode, vim.empty_dict()
@@ -49,7 +49,7 @@ local function destroy(buf, win)
   end
 end
 
-local function lines(graph, mode)
+local function lines(graph, mode, center)
   local outgoing = {}
   for _, path in ipairs(graph.nodes) do
     if type(path) ~= "string" or path == "" or outgoing[path] then
@@ -80,8 +80,17 @@ local function lines(graph, mode)
     end
   end
   local arrow = mode == "ascii" and "->" or "→"
-  local text = { ("Igneous graph (%d notes, %d links)"):format(#graph.nodes, #graph.edges), "" }
-  local marks, legend = {}, {}
+  local title = center and "Igneous local graph" or "Igneous graph"
+  local text = { ("%s (%d notes, %d links)"):format(title, #graph.nodes, #graph.edges) }
+  local rows, marks, legend = {}, {}, {}
+  if center then
+    if not outgoing[center] then
+      return nil
+    end
+    text[#text + 1] = "Center: " .. vim.fn.strtrans(center)
+    rows[#text] = center
+  end
+  text[#text + 1] = ""
   local function add_labeled_line(line, label)
     local row = #text
     text[#text + 1] = line
@@ -99,12 +108,14 @@ local function lines(graph, mode)
       name = ("%s [%s]"):format(name, vim.fn.strtrans(label))
     end
     add_labeled_line(name, label)
+    rows[#text] = path
     local targets = outgoing[path]
     if #targets == 0 then
       text[#text + 1] = "  (no outgoing links)"
     end
     for _, target in ipairs(targets) do
       text[#text + 1] = "  " .. arrow .. " " .. vim.fn.strtrans(target)
+      rows[#text] = target
     end
   end
   local primary_labels = vim.tbl_keys(legend)
@@ -116,17 +127,18 @@ local function lines(graph, mode)
       add_labeled_line("  " .. vim.fn.strtrans(label), label)
     end
   end
-  return text, marks
+  return text, marks, rows
 end
 
 --- Open a scratch graph in a split of the calling window.
-function M.open(graph, mode, parent, colors)
-  local text, marks = lines(graph, mode)
-  if not text or not marks then
+function M.open(graph, mode, parent, colors, root, center)
+  local text, marks, rows = lines(graph, mode, center)
+  if not text or not marks or not rows then
     return nil, "backend sent invalid graph paths, edges or labels"
   end
   local buf = api.nvim_create_buf(false, true)
-  views[buf] = false -- Reserve ownership before options or opening can run hooks.
+  local view = { root = root, rows = rows }
+  views[buf] = view -- Reserve ownership before options or opening can run hooks.
   api.nvim_create_autocmd("BufWipeout", {
     buffer = buf,
     once = true,
@@ -163,17 +175,24 @@ function M.open(graph, mode, parent, colors)
     destroy(buf)
     return nil, "could not open graph split"
   end
-  views[buf] = win
+  view.win = win
   return true
 end
 
+function M.selection(buf, row)
+  local view = views[buf]
+  if view then
+    return view.root, view.rows[row]
+  end
+end
+
 function M.teardown()
-  for buf, win in pairs(views) do
+  for buf, view in pairs(views) do
     views[buf] = nil
     -- A user hook can call teardown while Neovim is already closing the
     -- split. Defer teardown's own window operations until that event ends.
     vim.schedule(function()
-      destroy(buf, win)
+      destroy(buf, view.win)
     end)
   end
 end

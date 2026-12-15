@@ -178,7 +178,10 @@ local function reply(state, frame)
   local result = message.result
   if method == "initialize" and type(result) == "table" and result.version == 1 then
     state.supports_graph = vim.islist(result.methods) and vim.tbl_contains(result.methods, "workspace/graph")
-    state.supports_graph_labels = type(result.capabilities) == "table" and result.capabilities.graph_labels == true
+    if type(result.capabilities) == "table" then
+      state.supports_graph_labels = result.capabilities.graph_labels == true
+      state.supports_graph_center = result.capabilities.graph_center == true
+    end
     if vim.islist(result.methods) and vim.tbl_contains(result.methods, "workspace/watch") then
       watch(state)
     else
@@ -312,7 +315,7 @@ function M.refresh(executable, root, done, on_background_error)
 end
 
 --- Refresh and query the graph through the active workspace backend.
-function M.graph(executable, root, filters, done, on_background_error)
+function M.graph(executable, root, query, done, on_background_error)
   M.refresh(executable, root, function(_, err)
     if err then
       done(nil, err)
@@ -323,13 +326,17 @@ function M.graph(executable, root, filters, done, on_background_error)
       done(nil, "backend does not support workspace graphs")
       return
     end
+    if query.center and not state.supports_graph_center then
+      done(nil, "backend does not support local graphs")
+      return
+    end
     state.graph_done = done
     close(state.poll)
     state.poll = nil
-    local params = filters
+    local params = query
     if state.supports_graph_labels then
-      state.graph_without_labels = filters
-      params = vim.tbl_extend("force", filters, { include_labels = true })
+      state.graph_without_labels = query
+      params = vim.tbl_extend("force", query, { include_labels = true })
     end
     send(state, "workspace/graph", params)
   end, on_background_error)

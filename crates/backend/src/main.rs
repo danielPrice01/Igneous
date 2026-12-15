@@ -228,7 +228,7 @@ impl<W: Write> Session<W> {
             json!({
                 "version":1,
                 "methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"],
-                "capabilities":{"graph_labels":true}
+                "capabilities":{"graph_labels":true,"graph_center":true}
             }),
         )?;
         Ok(true)
@@ -246,15 +246,13 @@ impl<W: Write> Session<W> {
                 "graph filters must be arrays of nonempty labels without surrounding whitespace",
             );
         };
-        if params
-            .keys()
-            .any(|key| !matches!(key.as_str(), "all" | "any" | "exclude" | "include_labels"))
-        {
-            return self.error(
-                Some(id),
-                -32602,
-                "expected only all, any, exclude or include_labels graph parameters",
-            );
+        if params.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "all" | "any" | "exclude" | "include_labels" | "center"
+            )
+        }) {
+            return self.error(Some(id), -32602, "unknown graph parameter");
         }
         let include_labels = match params.get("include_labels") {
             None => false,
@@ -262,6 +260,11 @@ impl<W: Write> Session<W> {
             Some(_) => {
                 return self.error(Some(id), -32602, "include_labels must be a boolean");
             }
+        };
+        let center = match params.get("center") {
+            None => None,
+            Some(Value::String(path)) if !path.is_empty() => Some(path.as_str()),
+            Some(_) => return self.error(Some(id), -32602, "center must be a nonempty path"),
         };
         let live = self.watcher.as_ref().map(|watcher| watcher.snapshot());
         let Some(snapshot) = live.as_deref().or(self.snapshot.as_deref()) else {
@@ -271,14 +274,19 @@ impl<W: Write> Session<W> {
                 "no workspace snapshot; watch or refresh first",
             );
         };
-        let graph = Graph::filtered(
-            snapshot,
-            Filter {
-                all: &all,
-                any: &any,
-                exclude: &exclude,
-            },
-        );
+        let filter = Filter {
+            all: &all,
+            any: &any,
+            exclude: &exclude,
+        };
+        let graph = if let Some(center) = center {
+            let Some(graph) = Graph::local(snapshot, center, filter) else {
+                return self.error(Some(id), -32006, "center is not in the filtered workspace");
+            };
+            graph
+        } else {
+            Graph::filtered(snapshot, filter)
+        };
         let nodes: Vec<_> = graph.nodes.iter().map(|document| &document.path).collect();
         let edges: Vec<_> = graph
             .edges

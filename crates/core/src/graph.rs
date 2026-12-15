@@ -1,4 +1,4 @@
-//! Global document graph derived from a workspace snapshot.
+//! Global and local document graphs derived from a workspace snapshot.
 
 use std::collections::BTreeSet;
 
@@ -56,5 +56,32 @@ impl<'a> Graph<'a> {
             nodes,
             edges: edges.into_iter().collect(),
         }
+    }
+
+    /// Keep the center and its incoming and outgoing one-hop neighbors in the
+    /// filtered graph, along with all explicit edges between retained nodes.
+    /// Return `None` unless `center` exactly matches a retained portable path.
+    pub fn local(index: &'a Index, center: &str, filter: Filter<'_>) -> Option<Graph<'a>> {
+        let mut graph = Self::filtered(index, filter);
+        graph
+            .nodes
+            .binary_search_by_key(&center, |document| document.path.as_str())
+            .ok()?;
+
+        let mut paths = BTreeSet::from([center]);
+        for edge in &graph.edges {
+            if edge.from == center {
+                paths.insert(edge.to);
+            } else if edge.to == center {
+                paths.insert(edge.from);
+            }
+        }
+        graph
+            .nodes
+            .retain(|document| paths.contains(document.path.as_str()));
+        graph
+            .edges
+            .retain(|edge| paths.contains(edge.from) && paths.contains(edge.to));
+        Some(graph)
     }
 }

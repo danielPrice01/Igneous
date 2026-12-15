@@ -25,6 +25,8 @@ it uses `igneous` on `PATH` or the configured `cli` executable.
 `:IgneousGraph` uses the backend to show the workspace's directed links
 in a read-only split; use `:IgneousGraph ascii` for ASCII arrows and an
 optional JSON object to filter by labels.
+Use `:IgneousLocalGraph` for the current note or selected graph row and its
+one-hop neighbors.
 
 Run `python3 scripts/verify.py` (`python scripts/verify.py` on Windows) for
 the offline checks. See [verification](docs/verification.md) for the required
