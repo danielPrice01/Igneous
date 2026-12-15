@@ -52,6 +52,30 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn tui_requires_a_terminal_and_rejects_machine_mode() {
+    let fixture = Fixture::new();
+    let output = fixture.cli(&[
+        "--workspace",
+        "missing",
+        "tui",
+        "--no-color",
+        "--tag-all",
+        "paper",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires a terminal"));
+    let error = fixture.machine(2, &["tui"]);
+    assert_eq!(error["code"], "usage");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("does not support --json"));
+    let option = fixture.cli(&["tui", "--unknown"]);
+    assert_eq!(option.status.code(), Some(2));
+}
+
+#[test]
 fn inventory_help_and_version_do_not_need_a_workspace() {
     let fixture = Fixture::new();
     assert_eq!(fixture.cli(&[]).status.code(), Some(2));
@@ -60,7 +84,7 @@ fn inventory_help_and_version_do_not_need_a_workspace() {
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
     for command in [
-        "doctor", "refresh", "list", "graph", "tags", "inspect", "validate",
+        "doctor", "refresh", "list", "graph", "tags", "inspect", "validate", "tui",
     ] {
         assert!(help
             .lines()

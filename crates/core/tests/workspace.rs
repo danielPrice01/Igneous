@@ -38,6 +38,35 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn preview_is_bounded_and_stays_in_the_workspace() {
+    let fixture = Fixture::new();
+    let root = fixture.dir("notes");
+    let note = Path::new("paper.md");
+    fs::write(root.join(note), b"# Note\nContents").unwrap();
+    fs::write(fixture.0.join("outside.md"), b"outside").unwrap();
+    let workspace = Workspace::resolve(&root, Some(&root), None).unwrap();
+    assert_eq!(
+        workspace.read_note_prefix(note, 6).unwrap(),
+        (b"# Note".to_vec(), true)
+    );
+    assert_eq!(
+        workspace.read_note_prefix(note, 15).unwrap(),
+        (b"# Note\nContents".to_vec(), false)
+    );
+    assert!(workspace
+        .read_note_prefix(Path::new("../outside.md"), 8)
+        .is_err());
+    assert!(workspace.read_note_prefix(&root.join(note), 8).is_err());
+
+    #[cfg(unix)]
+    {
+        fs::remove_file(root.join(note)).unwrap();
+        std::os::unix::fs::symlink(fixture.0.join("outside.md"), root.join(note)).unwrap();
+        assert!(workspace.read_note_prefix(note, 8).is_err());
+    }
+}
+
+#[test]
 fn root_precedence_and_nearest_vault() {
     let fixture = Fixture::new();
     let vault = fixture.dir("outer");

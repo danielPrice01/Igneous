@@ -13,8 +13,8 @@ with Markdown files and an editor.
 
 Use `igneous --version` to identify the executable. From a source checkout, build
 it with Rust 1.85 or newer using `cargo build --locked -p igneous`; the binary is
-in Cargo's target directory. There are no aliases, interactive launch commands,
-or public search, backlinks, related-note, duplicate-detection or write
+in Cargo's target directory. There are no aliases or public search, backlinks,
+related-note, duplicate-detection or write
 commands in this release.
 
 ### Syntax
@@ -37,6 +37,8 @@ igneous [--workspace DIR] [--json] inspect PATH
 igneous inspect --help
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous validate --help
+igneous [--workspace DIR] tui [FILTER ...] [--no-color]
+igneous tui --help
 ```
 
 | Command | Purpose and result |
@@ -50,6 +52,7 @@ igneous validate --help
 | `tags` | Return all distinct `tags` in UTF-8 byte order. |
 | `inspect PATH` | Return `path`, decoded `metadata` and `diagnostics`. A readable note with malformed frontmatter can still be inspected; its `metadata` is `null`. Absent frontmatter produces `{}`. |
 | `validate [PATH]` | Return `diagnostics` for the specified note, or for all indexed notes if `PATH` is omitted. Warnings alone succeed. |
+| `tui` | Browse a read-only workspace snapshot with a note list, directed graph and plain Markdown preview. Requires terminal input and output; no JSON mode. |
 
 ### Options
 
@@ -59,6 +62,7 @@ igneous validate --help
 --tag-all TAG
 --tag-any TAG
 --exclude-tag TAG
+--no-color
 ```
 
 Place optional `--workspace DIR` and `--json` before the command. `DIR` is an
@@ -69,7 +73,7 @@ does not read a workspace configuration file. Windows currently requires a local
 drive path. `PATH` is a workspace-relative note identifier; use `--` before a
 positional path starting with `-`. Quote arguments containing spaces.
 
-`list` and `graph` accept repeatable filters. `--tag-all TAG` requires every supplied label,
+`list`, `graph` and `tui` accept repeatable filters. `--tag-all TAG` requires every supplied label,
 `--tag-any TAG` requires at least one if present, and `--exclude-tag TAG`
 rejects any matching label. These conditions combine. Omit all filters to
 clear them and include every note. Both endpoints of a graph edge must match.
@@ -81,6 +85,13 @@ and a newline, with `schema_version: 1` and `ok: true, data` on success or
 `details` for validation and failed doctor checks. Help and version reject
 JSON mode. The commands are read-only and do not initialize vaults or edit notes.
 Human graph output lists nodes and then edges as `from -> to`.
+
+`tui` starts in the document list. Press `Tab` for the graph, `j`/`k` or
+Up/Down to select a note, and `h`/`l` or Left/Right to scroll its outgoing
+links. `Enter` previews up to 16 KiB of source, `j`/`k` scrolls it, and
+`Esc` returns. `q` or `Ctrl-C` exits successfully. Labels use terminal
+colors by default; `--no-color` or a nonempty `NO_COLOR` disables them.
+Non-terminal use and `--json tui` produce usage errors (exit 2).
 
 | Exit | Meaning |
 | --- | --- |
@@ -107,6 +118,7 @@ when using a shell.
   ["igneous", "--help"],
   ["igneous", "list", "--help"],
   ["igneous", "graph", "--help"],
+  ["igneous", "tui", "--help"],
   ["igneous", "--version"],
   ["igneous", "--workspace", "notes", "--json", "doctor"],
   ["igneous", "--workspace", "notes", "--json", "refresh"],
@@ -117,6 +129,8 @@ when using a shell.
   ["igneous", "--workspace", "notes", "--json", "validate", "papers/example.md"]
 ]
 ```
+
+In a terminal, try `igneous --workspace notes tui --tag-all systems --no-color`.
 
 ## Neovim integration
 

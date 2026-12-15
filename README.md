@@ -28,6 +28,9 @@ optional JSON object to filter by labels.
 Use `:IgneousLocalGraph` for the current note or selected graph row and its
 one-hop neighbors.
 
+For standalone browsing, run `igneous --workspace notes tui`. Press Tab for
+the graph, Enter to preview a note, Esc to return and q to quit.
+
 Run `python3 scripts/verify.py` (`python scripts/verify.py` on Windows) for
 the offline checks. See [verification](docs/verification.md) for the required
 tool versions, individual selectors and CI matrix.

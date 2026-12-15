@@ -10,6 +10,7 @@ pub enum Command {
     Tags,
     Inspect,
     Validate,
+    Tui,
 }
 
 const COMMANDS: &[(Command, &str, &str, &str)] = &[
@@ -50,6 +51,12 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
         " [PATH]",
         "Validate one note or the workspace",
     ),
+    (
+        Command::Tui,
+        "tui",
+        " [FILTER ...] [--no-color]",
+        "Browse notes and their graph in a terminal",
+    ),
 ];
 
 const GLOBAL: &str = "Global options (before COMMAND):\n  --workspace DIR  Select an existing root (default: nearest vault or current directory)\n  --json           Emit one JSON v1 response (default: human output)\n";
@@ -71,6 +78,7 @@ pub struct Options {
     pub all: Vec<String>,
     pub any: Vec<String>,
     pub exclude: Vec<String>,
+    pub no_color: bool,
 }
 
 pub fn help(command: Option<Command>) -> String {
@@ -90,12 +98,22 @@ pub fn help(command: Option<Command>) -> String {
                 .iter()
                 .find(|(entry, ..)| *entry == command)
                 .expect("all commands have help");
-            let mut text = format!(
-                "{description}\n\nUsage: igneous [--workspace DIR] [--json] {name}{arguments}\n       igneous {name} --help\n\n{GLOBAL}"
-            );
-            if matches!(command, Command::List | Command::Graph) {
+            let mut text = if command == Command::Tui {
+                format!("{description}\n\nUsage: igneous [--workspace DIR] {name}{arguments}\n       igneous {name} --help\n\nRequires a terminal. Does not support --json.\n")
+            } else {
+                format!("{description}\n\nUsage: igneous [--workspace DIR] [--json] {name}{arguments}\n       igneous {name} --help\n\n{GLOBAL}")
+            };
+            if matches!(command, Command::List | Command::Graph | Command::Tui) {
                 text.push('\n');
                 text.push_str(FILTERS);
+            }
+            if command == Command::Tui {
+                text.push_str(
+                    "\n--no-color  Use plain text labels and selection markers\n\n\
+                    Tab switches list/graph; Enter previews, Esc returns.\n\
+                    j/k or Up/Down moves; h/l or Left/Right scrolls graph links.\n\
+                    q or Ctrl-C quits.\n",
+                );
             }
             if matches!(command, Command::Inspect | Command::Validate) {
                 text.push_str("\nPATH is a workspace-relative note identifier. Use -- before a PATH starting with -.\n");
@@ -160,16 +178,25 @@ pub fn parse(
         return Ok(Action::Help(Some(command)));
     }
     match command {
-        Command::List | Command::Graph => {
+        Command::List | Command::Graph | Command::Tui => {
+            if command == Command::Tui && *machine {
+                return Err("tui does not support --json".into());
+            }
             while let Some(flag) = arguments.next() {
                 let values = match flag.to_str() {
                     Some("--tag-all") => &mut options.all,
                     Some("--tag-any") => &mut options.any,
                     Some("--exclude-tag") => &mut options.exclude,
+                    Some("--no-color") if command == Command::Tui && !options.no_color => {
+                        options.no_color = true;
+                        continue;
+                    }
                     _ => {
-                        return Err(format!(
-                            "{name} accepts only --tag-all, --tag-any and --exclude-tag"
-                        ));
+                        return Err(if command == Command::Tui {
+                            "invalid tui option; use tui --help".into()
+                        } else {
+                            format!("{name} accepts only --tag-all, --tag-any and --exclude-tag")
+                        });
                     }
                 };
                 let tag = arguments

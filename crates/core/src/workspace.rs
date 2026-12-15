@@ -76,6 +76,15 @@ impl Workspace {
         Ok(self.discover_from(&self.open()?, exclusions, false)?.paths)
     }
 
+    /// Read a bounded prefix of a workspace-relative note without following
+    /// symlinks. The flag reports whether more bytes exist.
+    pub fn read_note_prefix(&self, relative: &Path, limit: u16) -> io::Result<(Vec<u8>, bool)> {
+        let mut bytes = read_document(&self.open()?, relative, limit.into())?;
+        let truncated = bytes.len() > usize::from(limit);
+        bytes.truncate(usize::from(limit));
+        Ok((bytes, truncated))
+    }
+
     pub(crate) fn open(&self) -> io::Result<Dir> {
         open_root(&self.root)
     }

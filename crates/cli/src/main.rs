@@ -1,8 +1,9 @@
 mod args;
 mod editor_tags;
+mod tui;
 
 use std::collections::BTreeSet;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -120,11 +121,15 @@ impl Failure {
 }
 
 fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<Report, Failure> {
+    if command == Command::Tui && !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
+        return Err(Failure::new(2, "usage", "tui requires a terminal".into()));
+    }
     let current = std::env::current_dir().map_err(Failure::io)?;
     let workspace = Workspace::resolve(&current, root.as_deref(), None).map_err(Failure::io)?;
     let snapshot = Index::build(&workspace, &[]).and_then(|index| {
         if let Some(error) = index.diagnostics().iter().find(|diagnostic| {
-            diagnostic.code == "read_failed"
+            command != Command::Tui
+                && diagnostic.code == "read_failed"
                 && options
                     .path
                     .as_ref()
@@ -162,7 +167,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                 vec![format!("{count} documents")],
             ))
         }
-        Command::List | Command::Graph => {
+        Command::List | Command::Graph | Command::Tui => {
             let all: Vec<_> = options.all.iter().map(String::as_str).collect();
             let any: Vec<_> = options.any.iter().map(String::as_str).collect();
             let exclude: Vec<_> = options.exclude.iter().map(String::as_str).collect();
@@ -173,6 +178,15 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
             };
             if command == Command::Graph {
                 return Ok(graph_report(Graph::filtered(&index, filter)));
+            }
+            if command == Command::Tui {
+                tui::run(
+                    &workspace,
+                    Graph::filtered(&index, filter),
+                    options.no_color,
+                )
+                .map_err(Failure::io)?;
+                return Ok((Value::Null, Vec::new()));
             }
             let (documents, lines): (Vec<_>, Vec<_>) = index
                 .documents(filter)

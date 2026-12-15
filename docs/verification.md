@@ -21,10 +21,18 @@ using the same Cargo home as the verifier.
 | `parity` | Compare the shared core, public CLI and private backend against one fixture before and after an atomic save. Covers a Unicode path, malformed metadata, Unix symlink containment, and unfiltered and filtered graph results. |
 | `tags` | Build the `igneous` executable and exercise Neovim tag editing, undo, byte preservation, malformed input and stale-write rejection. |
 | `graph` | Build the private backend and check native Unicode and ASCII graph views, labels and colors, local graph selection, isolated notes, read-only buffers and teardown. |
+| `tui` | Check CLI usage errors and, on Unix, exercise the real browser in a PTY: list, graph, preview, resize, escaping note content, and terminal restoration after q, Ctrl-C, SIGINT or SIGTERM. Compare exact node and edge sets with both Neovim graph modes on shared empty and cyclic fixtures. |
 | `ledger [FEATURE_ID]` | Run the ledger test suite, then validate the planning ledger, optionally for one feature (e.g. `python scripts/verify.py ledger A01`). |
 | `editor [FEATURE_ID]` | Run the isolated Phase 1 headless editor tests; choose `G01`, `A01`, `A02`, or `G03` to run one feature. |
 | `lua` | Run StyLua, Luacheck and LuaLS against the editor code and test fixtures, using the pinned Neovim 0.10.0 definitions in both lanes. |
 | `owner [PROFILE]` | Run the pinned owner-plugin compatibility fixtures. Set `IGNEOUS_OWNER_REPOS` to an absolute directory containing the Git repositories named by `tests/phase1/owner-pins.json`. Profiles are `navigation`, `editing`, `presentation`, and `combined`. Telescope needs ripgrep on `PATH`. This selector is separate from `all`. |
+
+**Windows console smoke test:** In a disposable workspace, create two Markdown
+notes with a relative link. Run `igneous tui --no-color` from Windows Terminal
+or the console. Check list selection with Up/Down and j/k, Tab for the graph,
+Enter to preview, and Esc to return. Resize to a few rows and restore the
+window. Check that q returns to a usable prompt, then relaunch and repeat
+with Ctrl-C. The automated Windows selector checks the CLI usage paths.
 
 Exit codes: **0** passed, **1** a check failed (including a missing tool), **2**
 command syntax error. Neovim runs with no init, plugins, swap or ShaDa and

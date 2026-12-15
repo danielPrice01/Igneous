@@ -20,7 +20,7 @@ igneous [--workspace DIR] [--json] inspect PATH
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous [--workspace DIR] [--json] search QUERY [FILTER ...]
 igneous [--workspace DIR] [--json] grep TEXT [FILTER ...]
-igneous [--workspace DIR] tui
+igneous [--workspace DIR] tui [FILTER ...] [--no-color]
 ```
 
 Help/version are plain text and require no workspace. No arguments prints
@@ -39,8 +39,9 @@ and cannot escape. Use `--` before a note path starting with a hyphen.
 | `tags` | `tags`: array of distinct label strings in bytewise UTF-8 order |
 | `inspect` | `path`, `metadata` (object or null), `diagnostics` as in [note format](metadata.md) |
 | `validate` | `diagnostics` for one note or all notes; an empty array is valid |
+| `tui` | Interactive read-only document list, graph and plain Markdown preview; no machine output mode |
 
-`list` and `graph` accept `--tag-all TAG`, `--tag-any TAG`, and `--exclude-tag TAG`.
+`list`, `graph` and `tui` accept `--tag-all TAG`, `--tag-any TAG`, and `--exclude-tag TAG`.
 Each takes one exact, case-sensitive label and may repeat. Require every
 all-label, at least one any-label if supplied, and no excluded label. Omit all
 three to clear filters. Empty result sets are successful. Paths use `/` in
@@ -52,14 +53,25 @@ are ordered by `from` path then `to` path. Both endpoints must match the
 filters. Cycles are represented by their individual edges. In human output,
 the graph lists nodes and then edges as `from -> to`.
 
-Search, grep, backlinks, duplicate detection and interactive browsing
-are not public CLI commands in this slice.
+`tui` requires a terminal for both input and output and rejects `--json`.
+It starts in the document list. Press Tab to toggle the graph, j/k or the
+arrow keys to select a note, and h/l or Left/Right to scroll outgoing
+links. Enter opens a read-only preview of up to 16 KiB of source; j/k or
+Up/Down scrolls and Esc returns. The graph uses each note's bytewise-lowest
+label for its color. Use `--no-color` or a nonempty `NO_COLOR` to keep the
+label text without coloring. q and Ctrl-C restore terminal settings and
+exit with status 0. On Unix, SIGINT and SIGTERM restore the terminal before
+terminating with the original signal. Non-terminal or JSON-mode use exits with status 2;
+terminal I/O errors exit with status 3. The list and graph are a launch-time
+snapshot; restart to rescan. Preview reads the currently saved source.
+
+Search, grep, backlinks and duplicate detection are not public CLI commands
+in this slice.
 
 | Planned command | Proposed success `data` or behavior |
 | --- | --- |
 | `search` | `documents`: same rows as list, fuzzy title/path matches in descending relevance then path order |
 | `grep` | `matches`: array of `{path,line,text}` for case-sensitive literal substrings, ordered by path then 1-based line |
-| `tui` | Interactive terminal browsing, requires a terminal; no machine output mode |
 
 Planned search queries and grep text must be nonempty.
 

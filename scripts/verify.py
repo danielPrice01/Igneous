@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags", "graph")
+CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags", "graph", "tui")
 OWNER_TESTS = {
     "navigation": "owner_navigation.lua",
     "editing": "owner_editing.lua",
@@ -183,12 +183,24 @@ def run(selector, directory, feature):
         live_workspace = directory / "live notes"
         live_workspace.mkdir()
         headless(ROOT / "tests/phase2/live_index.lua", live_workspace, ROOT, executable)
-    elif selector == "tags":
+    elif selector in ("tags", "tui"):
         target = directory / "target"
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(target)}
-        check("cargo", "build", "--offline", "--locked", "-p", "igneous", env=env)
+        if selector == "tui":
+            check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--test", "cli", "tui_", env=env)
+            if os.name != "posix":
+                print("Interactive PTY test requires Unix; see Windows console steps in docs/verification.md.")
+                return
+        packages = ["-p", "igneous"]
+        if selector == "tui":
+            packages.extend(("-p", "igneous-backend"))
+        check("cargo", "build", "--offline", "--locked", *packages, env=env)
         executable = target / "debug" / ("igneous.exe" if os.name == "nt" else "igneous")
-        headless(ROOT / "tests/phase2/tags.lua", directory, executable)
+        if selector == "tui":
+            check(sys.executable, "-I", ROOT / "tests/phase3/tui_terminal.py", executable,
+                  "--backend", target / "debug" / "igneous-backend")
+        else:
+            headless(ROOT / "tests/phase2/tags.lua", directory, executable)
     elif selector == "rust":
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(directory / "target")}
         if feature:
