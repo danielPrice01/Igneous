@@ -117,9 +117,13 @@ local function watch_reply(state, result)
       end
     end
   end
-  local first = state.status == nil
+  local previous = state.status
+  local first = previous == nil
   state.status = { root = state.root, documents = result.documents, revision = result.revision, stale = result.stale }
   state.requested_paths = nil
+  if result.stale and (not previous or not previous.stale) and state.on_background_error then
+    state.on_background_error("workspace index is stale; the last successful snapshot is still available")
+  end
   if first then
     complete(state, result.documents)
   elseif state.done then

@@ -47,7 +47,8 @@ vim.fn.writefile({ "---", "title: Initial", "---" }, note)
 local created = status_when(function(status)
   return status.documents == 1
 end)
-vim.fn.writefile({ "---", "title: Edited", "---" }, note)
+vim.fn.writefile({ "---", "title: Edited", "---" }, temporary)
+assert(uv.fs_rename(temporary, note))
 local edited = status_when(function(status)
   return status.documents == 1 and status.revision > created.revision
 end)
@@ -210,3 +211,23 @@ assert(not vim.wait(30, function()
   return #done ~= 7 or #background_errors ~= 2
 end))
 assert(backend.status() == nil)
+
+refresh(mock)
+local stale_client = assert(clients[7])
+handshake(stale_client)
+assert(wait_for_done(8).documents == 1)
+for request = 3, 5 do
+  assert(vim.wait(2500, function()
+    return #stale_client.frames == request
+  end))
+  stale_client:reply({ documents = 1, revision = 1, stale = request < 5 })
+  assert(
+    vim.wait(1000, function()
+      return backend.status().stale == (request < 5) and #background_errors == 3
+    end),
+    "the live index did not report the stale snapshot"
+  )
+end
+assert(#background_errors == 3 and background_errors[3]:find("stale", 1, true))
+backend.stop()
+stale_client.exit({ code = 0 })

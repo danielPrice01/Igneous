@@ -58,5 +58,8 @@ pre-edit file contents and identity; if they changed, reload the note
 before applying tags again.
 Saving still uses Neovim's normal write behavior, including options that
 intentionally affect file bytes, such as `fixendofline`.
+The check runs in `BufWritePre`; it is not atomic with Neovim's write. A
+later hook or external process can still change the file between the
+check and the write. Igneous does not replace the editor's write pipeline.
 
 Acceptance fixtures: frontmatter absent, empty or unterminated; CRLF/BOM; quoted punctuation and Unicode; nested unknown keys; repeated key versus repeated label; scalar tags; alias or excessive nesting; concurrent replacement during an explicit edit. Verify diagnostics, filter membership and byte-for-byte source preservation separately.

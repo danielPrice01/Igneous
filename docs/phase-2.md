@@ -107,3 +107,17 @@ process shutdown. The full offline verifier passed with Neovim 0.10.0 /
 Rust 1.85.0 and Neovim 0.12.4 / Rust 1.100.1 on macOS; the pinned owner
 suite passed on the latter lane. Phase signoff additionally requires the
 hosted matrix and independent verification of the integrated candidate.
+
+Hosted run [49472476594](https://github.com/danielPrice01/Igneous/actions/runs/49472476594)
+tested `3e115a03e750c49886d8b7a7ae1745d937faa7dd`: both macOS lanes
+and minimum Ubuntu passed. Both Windows fixtures assumed an empty buffer
+defaulted to LF; the fixture now explicitly sets the convention it tests.
+Current Ubuntu observed a transient snapshot from a non-atomic test setup
+write before the atomic-save assertion; the fixture now uses atomic
+replacement for both updates.
+
+The tag save guard rejects a file that is already stale when `BufWritePre`
+runs. An independent probe reproduced a later write hook replacing the
+file after that check, which the editor's native save can still overwrite.
+This is a remaining acceptance decision, not a guarantee of atomic
+compare-and-write. See [the metadata contract](metadata.md).

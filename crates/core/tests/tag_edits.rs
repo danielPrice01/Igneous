@@ -122,3 +122,17 @@ fn inserts_first_tags_into_block_mapping_without_changing_existing_bytes() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn inserts_tags_next_to_an_explicit_yaml_key() {
+    let source = "---\n?\n  title\n: Paper\n---\nBody";
+    let edit = igneous_core::labels::edit(source, &["new".into()])
+        .unwrap()
+        .unwrap();
+    let mut actual = source.to_owned();
+    actual.replace_range(edit.range, &edit.replacement);
+    assert_eq!(
+        actual,
+        "---\n?\n  title\n: Paper\ntags: [\"new\"]\n---\nBody"
+    );
+}

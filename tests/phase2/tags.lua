@@ -98,11 +98,13 @@ local function test()
   assert(read() == '---\r\ntags: ["label"]\r\n---\r\nSaved prior edit\r\n---\r\nMore\r\n')
 
   open("")
+  vim.bo.fileformat = "unix"
   edit('["first"]', true)
   vim.cmd.write()
   assert(read() == '---\ntags: ["first"]\n---\n', vim.inspect(read()))
 
   open(bom)
+  vim.bo.fileformat = "unix"
   edit('["first"]', true)
   vim.cmd.write()
   assert(read() == bom .. '---\ntags: ["first"]\n---\n', vim.inspect(read()))

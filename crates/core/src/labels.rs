@@ -130,9 +130,9 @@ fn insert_list(
             return (point..point, format!("tags: {flow}{separator}"));
         }
     }
-    let indent = layout.first_key.map_or("", |key| {
-        let start = line_start(header, key);
-        let prefix = &header[start..key];
+    let indent = layout.root.map_or("", |root| {
+        let start = line_start(header, root);
+        let prefix = &header[start..root];
         let spaces = prefix.len() - prefix.trim_start_matches(' ').len();
         &prefix[..spaces]
     });
