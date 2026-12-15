@@ -1,6 +1,7 @@
 use igneous_core::{
     graph::{Edge, Graph},
     index::Index,
+    labels::Filter,
     workspace::Workspace,
 };
 use std::fs;
@@ -26,6 +27,71 @@ impl Fixture {
         let workspace = Workspace::resolve(&self.0, Some(&self.0), None).unwrap();
         Index::build(&workspace, &[]).unwrap()
     }
+}
+
+#[test]
+fn filters_keep_only_matching_nodes_and_edges_between_them() {
+    let fixture = Fixture::new();
+    for (name, source) in [
+        (
+            "a.md",
+            "---\ntags: [paper, systems]\n---\n[b](b.md) [c](c.md) [self](a.md)",
+        ),
+        (
+            "b.md",
+            "---\ntags: [paper, systems, archived]\n---\n[a](a.md)",
+        ),
+        ("c.md", "---\ntags: [paper, architecture]\n---\n[a](a.md)"),
+        ("d.md", "---\ntags: [paper, Systems]\n---\n[c](c.md)"),
+        ("e.md", "---\ntags: [paper, systems]\n---\n# Isolated"),
+        ("f.md", "# Untagged"),
+    ] {
+        fs::write(fixture.0.join(name), source).unwrap();
+    }
+    let index = fixture.index();
+    let filtered = Graph::filtered(
+        &index,
+        Filter {
+            all: &["paper"],
+            any: &["systems", "architecture"],
+            exclude: &["archived"],
+        },
+    );
+    let paths: Vec<_> = filtered
+        .nodes
+        .iter()
+        .map(|node| node.path.as_str())
+        .collect();
+    assert_eq!(paths, ["a.md", "c.md", "e.md"]);
+    assert_eq!(
+        filtered.edges,
+        [
+            Edge {
+                from: "a.md",
+                to: "a.md"
+            },
+            Edge {
+                from: "a.md",
+                to: "c.md"
+            },
+            Edge {
+                from: "c.md",
+                to: "a.md"
+            },
+        ]
+    );
+
+    let none = Graph::filtered(
+        &index,
+        Filter {
+            all: &["missing"],
+            ..Filter::default()
+        },
+    );
+    assert!(none.nodes.is_empty() && none.edges.is_empty());
+    let cleared = Graph::filtered(&index, Filter::default());
+    assert_eq!(cleared.nodes.len(), 6);
+    assert_eq!(cleared.edges, Graph::from_index(&index).edges);
 }
 
 impl Drop for Fixture {
