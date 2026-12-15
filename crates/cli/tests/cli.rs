@@ -110,6 +110,20 @@ fn tui_requires_a_terminal_and_rejects_machine_mode() {
         .contains("does not support --json"));
     let option = fixture.cli(&["tui", "--unknown"]);
     assert_eq!(option.status.code(), Some(2));
+    let configured = fixture.cli(&[
+        "tui",
+        "--editor",
+        "editor with spaces",
+        "--nvim-server",
+        "test.sock",
+    ]);
+    assert_eq!(configured.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&configured.stderr).contains("requires a terminal"));
+    for flag in ["--editor", "--nvim-server"] {
+        let missing = fixture.cli(&["tui", flag]);
+        assert_eq!(missing.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&missing.stderr).contains(&format!("{flag} requires")));
+    }
 }
 
 #[test]

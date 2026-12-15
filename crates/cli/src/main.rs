@@ -1,8 +1,10 @@
 mod args;
 mod editor_tags;
+mod handoff;
 mod tui;
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -186,6 +188,11 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                     &workspace,
                     Graph::filtered(&index, filter),
                     options.no_color,
+                    options
+                        .editor
+                        .as_deref()
+                        .unwrap_or_else(|| OsStr::new("nvim")),
+                    options.nvim_server.as_deref(),
                 )
                 .map_err(Failure::io)?;
                 return Ok((Value::Null, Vec::new()));

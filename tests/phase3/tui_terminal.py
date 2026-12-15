@@ -13,6 +13,7 @@ import struct
 import subprocess
 import tempfile
 import time
+from urllib.parse import quote
 
 if os.name == "posix":
     import fcntl
@@ -242,6 +243,60 @@ def check_parity(binary, backend, workspace, expected):
         )
 
 
+def check_handoff(binary, workspace):
+    target = "02 note # % 'literal'.md"
+    (workspace / SOURCE.decode()).write_text(
+        f"[Heading]({quote(target)}#details)\n", encoding="utf-8"
+    )
+    (workspace / target).write_text("# Title\n\nText\n\n## Details\n", encoding="utf-8")
+    editor = workspace / "editor spy"
+    record = workspace / "editor-arguments.json"
+    editor.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, pathlib, sys, termios\n"
+        "pathlib.Path('editor-arguments.json').write_text("
+        "json.dumps([sys.argv[1:], termios.tcgetattr(0)[3] & termios.ICANON != 0]))\n",
+        encoding="utf-8",
+    )
+    editor.chmod(0o755)
+    with launch(binary, workspace, "--editor", str(editor)) as terminal:
+        terminal.expect("handoff document list", b"Documents", SOURCE)
+        terminal.expect("return from note handoff", b"Documents", after=terminal.send(b"o"))
+        args, restored = json.loads(record.read_text(encoding="utf-8"))
+        assert args == ["--", str((workspace / SOURCE.decode()).resolve())] and restored
+
+        terminal.expect("handoff graph", b"Graph", after=terminal.send(b"\t"))
+        terminal.expect("return from heading handoff", b"Graph", after=terminal.send(b"O"))
+        args, restored = json.loads(record.read_text(encoding="utf-8"))
+        assert args == ["+5", "--", str((workspace / target).resolve())] and restored
+
+        (workspace / target).write_text("# Title\n\nNew line\nText\n\n## Details\n", encoding="utf-8")
+        terminal.expect("updated heading handoff", b"Graph", after=terminal.send(b"O"))
+        args, restored = json.loads(record.read_text(encoding="utf-8"))
+        assert args == ["+6", "--", str((workspace / target).resolve())] and restored
+
+        (workspace / SOURCE.decode()).write_text("# Link removed externally\n", encoding="utf-8")
+        record.unlink()
+        terminal.expect("stale link is refused", b"link changed or no longer resolves", after=terminal.send(b"O"))
+        assert not record.exists()
+        terminal.expect_clean_exit(b"q")
+
+    (workspace / SOURCE.decode()).write_text(
+        f"[Details]({quote(target)}#details) [Title]({quote(target)}#title)\n", encoding="utf-8"
+    )
+    with launch(binary, workspace, "--editor", str(editor)) as terminal:
+        terminal.expect("ambiguous handoff list", b"Documents")
+        terminal.expect("ambiguous handoff graph", b"Graph", after=terminal.send(b"\t"))
+        terminal.expect("ambiguous handoff blocked", b"multiple destinations", after=terminal.send(b"O"))
+        assert not record.exists()
+        terminal.expect_clean_exit(b"q")
+
+    with launch(binary, workspace, "--editor", str(workspace / "missing editor")) as terminal:
+        terminal.expect("missing editor list", b"Documents")
+        terminal.expect("missing editor error", b"Could not start editor", after=terminal.send(b"o"))
+        terminal.expect_clean_exit(b"q")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="absolute path to the igneous binary")
@@ -294,6 +349,10 @@ def main():
                 ],
             },
         )
+        handoff_workspace = workspace / "handoff workspace"
+        handoff_workspace.mkdir()
+        (handoff_workspace / ".igneous").mkdir()
+        check_handoff(args.binary, handoff_workspace)
     print("TUI terminal smoke test passed")
 
 

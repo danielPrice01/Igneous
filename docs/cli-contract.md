@@ -21,7 +21,7 @@ igneous [--workspace DIR] [--json] related PATH
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous [--workspace DIR] [--json] search QUERY [FILTER ...]
 igneous [--workspace DIR] [--json] grep TEXT [FILTER ...]
-igneous [--workspace DIR] tui [FILTER ...] [--no-color]
+igneous [--workspace DIR] tui [FILTER ...] [--no-color] [--editor EXE] [--nvim-server ADDR]
 ```
 
 Help/version are plain text and require no workspace. No arguments prints
@@ -76,6 +76,22 @@ exit with status 0. On Unix, SIGINT and SIGTERM restore the terminal before
 terminating with the original signal. Non-terminal or JSON-mode use exits with status 2;
 terminal I/O errors exit with status 3. The list and graph are a launch-time
 snapshot; restart to rescan. Preview reads the currently saved source.
+
+Press o to open the selected note in an editor. In the graph, O opens the
+first visible outgoing link, at its heading line when the reference has a
+unique destination within the target. The link is resolved again before
+handoff so stale links do not launch the editor at an old heading line.
+If the edge has links to different
+headings, select the target note and open the note instead. The TUI restores
+the terminal before launching the editor and returns to the same view after
+it exits. `--editor EXE` passes an executable name or path as a single
+argument; it defaults to `nvim`. The executable must accept vi-style
+`+LINE` and `-- PATH` arguments in local mode; no shell is used.
+Windows batch wrappers are not supported as editor executables.
+`--nvim-server ADDR` sends the request to the named Neovim instance, using
+`nvim` or the executable specified by `--editor`, which must be Neovim in
+this mode. It preserves existing unsaved edits by opening a new tab when
+the current buffer is modified. No server is discovered automatically.
 
 Search, grep, backlinks and duplicate detection are not public CLI commands
 in this slice.

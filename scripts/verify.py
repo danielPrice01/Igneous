@@ -193,6 +193,8 @@ def run(selector, directory, feature):
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(target)}
         if selector == "tui":
             check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--test", "cli", "tui_", env=env)
+            check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--bin", "igneous",
+                  "remote_opens_literal_filenames", "--", "--ignored", env=env)
             if os.name != "posix":
                 print("Interactive PTY test requires Unix; see Windows console steps in docs/verification.md.")
                 return

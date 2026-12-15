@@ -61,7 +61,7 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
     (
         Command::Tui,
         "tui",
-        " [FILTER ...] [--no-color]",
+        " [FILTER ...] [--no-color] [--editor EXE] [--nvim-server ADDR]",
         "Browse notes and their graph in a terminal",
     ),
 ];
@@ -86,6 +86,8 @@ pub struct Options {
     pub any: Vec<String>,
     pub exclude: Vec<String>,
     pub no_color: bool,
+    pub editor: Option<OsString>,
+    pub nvim_server: Option<OsString>,
 }
 
 pub fn help(command: Option<Command>) -> String {
@@ -116,10 +118,13 @@ pub fn help(command: Option<Command>) -> String {
             }
             if command == Command::Tui {
                 text.push_str(
-                    "\n--no-color  Use plain text labels and selection markers\n\n\
+                    "\n--no-color  Use plain text labels and selection markers\n\
+                     --editor EXE  Choose a vi-compatible executable (default: nvim)\n\
+                     --nvim-server ADDR  Use the explicitly selected existing Neovim instance\n\n\
                     Tab switches list/graph; Enter previews, Esc returns.\n\
                     j/k or Up/Down moves; h/l or Left/Right scrolls graph links.\n\
                      g toggles label grouping in the graph.\n\
+                     o opens the note; O opens the first visible graph link.\n\
                      q or Ctrl-C quits.\n",
                 );
             }
@@ -200,6 +205,23 @@ pub fn parse(
                     Some("--exclude-tag") => &mut options.exclude,
                     Some("--no-color") if command == Command::Tui && !options.no_color => {
                         options.no_color = true;
+                        continue;
+                    }
+                    Some(flag @ ("--editor" | "--nvim-server")) if command == Command::Tui => {
+                        let option = if flag == "--editor" {
+                            &mut options.editor
+                        } else {
+                            &mut options.nvim_server
+                        };
+                        if option.is_some() {
+                            return Err(format!("{flag} may only be supplied once"));
+                        }
+                        *option = Some(
+                            arguments
+                                .next()
+                                .filter(|value| !value.is_empty())
+                                .ok_or_else(|| format!("{flag} requires a value"))?,
+                        );
                         continue;
                     }
                     _ => {

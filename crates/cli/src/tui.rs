@@ -1,5 +1,8 @@
+use std::ffi::OsStr;
 use std::io::{self, Stdout, Write};
+use std::num::NonZeroUsize;
 use std::path::Path;
+use std::process::Stdio;
 
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -7,8 +10,10 @@ use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 use crossterm::terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{execute, queue};
 use igneous_core::graph::{Edge, Graph};
-use igneous_core::index::Document;
+use igneous_core::index::{Document, Index};
 use igneous_core::workspace::Workspace;
+
+use crate::handoff;
 
 const PREVIEW_BYTES: u16 = 16 * 1024;
 const LABEL_COLORS: [Color; 6] = [
@@ -68,6 +73,7 @@ struct Browser {
     selected: usize,
     link_offset: usize,
     preview: Option<Preview>,
+    status: Option<String>,
 }
 
 struct Preview {
@@ -91,7 +97,13 @@ impl Preview {
     }
 }
 
-pub fn run(workspace: &Workspace, graph: Graph<'_>, no_color: bool) -> io::Result<()> {
+pub fn run(
+    workspace: &Workspace,
+    graph: Graph<'_>,
+    no_color: bool,
+    editor: &OsStr,
+    server: Option<&OsStr>,
+) -> io::Result<()> {
     let use_color = !no_color && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
     let mut dimensions = terminal::size()?;
     #[cfg(unix)]
@@ -137,7 +149,42 @@ pub fn run(workspace: &Workspace, graph: Graph<'_>, no_color: bool) -> io::Resul
                     {
                         return Ok(());
                     }
-                    browser.input(key.code, workspace, &graph, &grouped);
+                    browser.status = None;
+                    if matches!(key.code, KeyCode::Char('o' | 'O')) {
+                        let open_link = key.code == KeyCode::Char('O');
+                        let command = browser
+                            .handoff_location(open_link, workspace, &graph, nodes)
+                            .and_then(|(path, line)| {
+                                let relative = Path::new(path);
+                                workspace
+                                    .read_note_prefix(relative, 0)
+                                    .map_err(|error| format!("Cannot open note: {error}"))?;
+                                let filename = workspace.root().join(relative);
+                                handoff::command(editor, server, &filename, line)
+                                    .map_err(|error| format!("Cannot prepare editor: {error}"))
+                            });
+                        match command {
+                            Ok(mut command) => {
+                                drop(screen);
+                                if server.is_some() {
+                                    command
+                                        .stdin(Stdio::null())
+                                        .stdout(Stdio::null())
+                                        .stderr(Stdio::null());
+                                }
+                                browser.status = match command.status() {
+                                    Ok(status) if status.success() => None,
+                                    Ok(status) => Some(format!("Editor exited with {status}")),
+                                    Err(error) => Some(format!("Could not start editor: {error}")),
+                                };
+                                dimensions = terminal::size()?;
+                                screen = Screen::enter()?;
+                            }
+                            Err(message) => browser.status = Some(message),
+                        }
+                    } else {
+                        browser.input(key.code, workspace, &graph, &grouped);
+                    }
                     break;
                 }
                 _ => {}
@@ -147,6 +194,48 @@ pub fn run(workspace: &Workspace, graph: Graph<'_>, no_color: bool) -> io::Resul
 }
 
 impl Browser {
+    fn handoff_location<'a>(
+        &self,
+        open_link: bool,
+        workspace: &Workspace,
+        graph: &Graph<'a>,
+        nodes: &[&'a Document],
+    ) -> Result<(&'a str, Option<NonZeroUsize>), String> {
+        let note = nodes
+            .get(self.selected)
+            .copied()
+            .ok_or("No note selected")?;
+        if !open_link {
+            return Ok((&note.path, None));
+        }
+        if !self.graph || self.preview.is_some() {
+            return Err("Open a link from the graph view".into());
+        }
+        let edge = outgoing(graph, Some(note))
+            .get(self.link_offset)
+            .ok_or("No outgoing link selected")?;
+        // A path remains useful as a preview key, but heading lines and
+        // resolved destinations can change after the browser was opened.
+        let fresh = Index::build(workspace, &[])
+            .map_err(|error| format!("Could not refresh the selected link: {error}"))?;
+        let mut locations = fresh
+            .links()
+            .outgoing(&note.path)
+            .iter()
+            .filter_map(|link| link.target.as_ref().ok())
+            .filter(|target| target.path == edge.to)
+            .map(|target| target.heading_line);
+        let line = locations
+            .next()
+            .ok_or("The selected link changed or no longer resolves; reopen the browser")?;
+        if locations.any(|other| other != line) {
+            return Err(
+                "Link has multiple destinations in the note; select the note to open it".into(),
+            );
+        }
+        Ok((edge.to, line.and_then(NonZeroUsize::new)))
+    }
+
     fn displayed_nodes<'a, 'b>(
         &self,
         graph: &'a Graph<'b>,
@@ -248,7 +337,9 @@ impl Browser {
                 output,
                 width,
                 height - 1,
-                "j/k scroll  Esc back  q quit",
+                self.status
+                    .as_deref()
+                    .unwrap_or("j/k scroll  Esc back  o open  q quit"),
                 None,
             )?;
             return output.flush();
@@ -310,11 +401,17 @@ impl Browser {
             {
                 row(output, width, line, &format!("  -> {}", edge.to), None)?;
             }
-            "Tab list  g group  Enter preview  j/k notes  h/l links  q quit"
+            "Tab list  g group  Enter preview  j/k notes  h/l links  o note  O link  q quit"
         } else {
-            "Tab graph  Enter preview  j/k notes  q quit"
+            "Tab graph  Enter preview  j/k notes  o open  q quit"
         };
-        row(output, width, height - 1, footer, None)?;
+        row(
+            output,
+            width,
+            height - 1,
+            self.status.as_deref().unwrap_or(footer),
+            None,
+        )?;
         output.flush()
     }
 }

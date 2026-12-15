@@ -39,7 +39,7 @@ igneous [--workspace DIR] [--json] related PATH
 igneous related --help
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous validate --help
-igneous [--workspace DIR] tui [FILTER ...] [--no-color]
+igneous [--workspace DIR] tui [FILTER ...] [--no-color] [--editor EXE] [--nvim-server ADDR]
 igneous tui --help
 ```
 
@@ -66,6 +66,8 @@ igneous tui --help
 --tag-any TAG
 --exclude-tag TAG
 --no-color
+--editor EXE
+--nvim-server ADDR
 ```
 
 Place optional `--workspace DIR` and `--json` before the command. `DIR` is an
@@ -101,6 +103,12 @@ selected note. `Enter` previews up to 16 KiB of source, `j`/`k` scrolls it, and
 `Esc` returns. `q` or `Ctrl-C` exits successfully. Labels use terminal
 colors by default; `--no-color` or a nonempty `NO_COLOR` disables them.
 Non-terminal use and `--json tui` produce usage errors (exit 2).
+Press `o` to open a note in an editor, or `O` in the graph to open the first
+visible link at its resolved heading when unambiguous. `--editor EXE` defaults
+to `nvim`; supply one vi-compatible executable name or path, without shell
+arguments. `--nvim-server ADDR` explicitly targets an existing Neovim instance;
+use a Neovim executable in that mode. The TUI returns to its previous view
+after handoff.
 
 | Exit | Meaning |
 | --- | --- |
@@ -141,6 +149,8 @@ when using a shell.
 ```
 
 In a terminal, try `igneous --workspace notes tui --tag-all systems --no-color`.
+To target a specific running Neovim, use `igneous tui --nvim-server /path/to/nvim.sock`
+and press `o` on the desired note.
 
 ## Neovim integration
 
