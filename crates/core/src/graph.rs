@@ -7,7 +7,7 @@ use crate::labels::Filter;
 
 /// A directed, resolved document pair. Links to different headings of the
 /// same target document contribute the same edge.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Edge<'a> {
     pub from: &'a str,
     pub to: &'a str,
@@ -78,26 +78,45 @@ impl<'a> Graph<'a> {
     /// filtered graph, along with all explicit edges between retained nodes.
     /// Return `None` unless `center` exactly matches a retained portable path.
     pub fn local(index: &'a Index, center: &str, filter: Filter<'_>) -> Option<Graph<'a>> {
-        let mut graph = Self::filtered(index, filter);
-        graph
-            .nodes
-            .binary_search_by_key(&center, |document| document.path.as_str())
-            .ok()?;
+        Self::filtered(index, filter).one_hop(center)
+    }
 
+    /// Focus an already filtered graph on a retained note, keeping directed
+    /// edges among the center and its incoming and outgoing neighbors.
+    pub fn one_hop(&self, center: &str) -> Option<Self> {
+        if !self.nodes.iter().any(|document| document.path == center) {
+            return None;
+        }
         let mut paths = BTreeSet::from([center]);
-        for edge in &graph.edges {
+        for edge in &self.edges {
             if edge.from == center {
                 paths.insert(edge.to);
             } else if edge.to == center {
                 paths.insert(edge.from);
             }
         }
-        graph
+        Some(self.subset(|document| paths.contains(document.path.as_str())))
+    }
+
+    /// Keep matching nodes and only existing edges with two retained endpoints.
+    /// Preserve the current node and edge order.
+    pub fn subset(&self, matches: impl Fn(&Document) -> bool) -> Self {
+        let nodes: Vec<_> = self
             .nodes
-            .retain(|document| paths.contains(document.path.as_str()));
-        graph
+            .iter()
+            .copied()
+            .filter(|note| matches(note))
+            .collect();
+        let paths: BTreeSet<_> = nodes
+            .iter()
+            .map(|document| document.path.as_str())
+            .collect();
+        let edges = self
             .edges
-            .retain(|edge| paths.contains(edge.from) && paths.contains(edge.to));
-        Some(graph)
+            .iter()
+            .copied()
+            .filter(|edge| paths.contains(edge.from) && paths.contains(edge.to))
+            .collect();
+        Self { nodes, edges }
     }
 }

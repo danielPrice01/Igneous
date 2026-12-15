@@ -13,7 +13,7 @@ use igneous_core::graph::{Edge, Graph};
 use igneous_core::index::{Document, Index};
 use igneous_core::workspace::Workspace;
 
-use crate::handoff;
+use crate::{graph_matrix::Matrix, handoff};
 
 const PREVIEW_BYTES: u16 = 16 * 1024;
 const LABEL_COLORS: [Color; 6] = [
@@ -72,11 +72,59 @@ struct Browser {
     grouped: bool,
     selected: usize,
     link_offset: usize,
+    matrix: Option<Matrix>,
+    legend: Option<usize>,
     preview: Option<Preview>,
     status: Option<String>,
 }
 
+struct View<'a> {
+    graph: Graph<'a>,
+    title: String,
+    grouped: Vec<&'a Document>,
+    labels: Vec<(Option<&'a str>, usize)>,
+}
+
+impl<'a> View<'a> {
+    fn new(graph: Graph<'a>, title: impl Into<String>) -> Self {
+        let groups = graph.groups();
+        Self {
+            graph,
+            title: title.into(),
+            labels: groups
+                .iter()
+                .map(|(&label, notes)| (label, notes.len()))
+                .collect(),
+            grouped: groups.into_values().flatten().collect(),
+        }
+    }
+
+    fn narrowed(
+        &self,
+        key: KeyCode,
+        note: Option<&Document>,
+    ) -> Result<Option<Self>, &'static str> {
+        if key == KeyCode::Char('x') {
+            return Ok(None);
+        }
+        let note = note.ok_or("No note selected")?;
+        if key == KeyCode::Char('d') {
+            return self
+                .graph
+                .one_hop(&note.path)
+                .map(|graph| Some(Self::new(graph, format!("Local graph: {}", note.path))))
+                .ok_or("Center is not in the graph");
+        }
+        let label = note.primary_label().ok_or("Selected note has no labels")?;
+        let filtered = self
+            .graph
+            .subset(|document| document.tags.iter().any(|tag| tag == label));
+        Ok(Some(Self::new(filtered, format!("Graph tag: {label}"))))
+    }
+}
+
 struct Preview {
+    path: String,
     source: String,
     offset: usize,
 }
@@ -93,7 +141,11 @@ impl Preview {
             }
             Err(error) => format!("Preview unavailable: {error}"),
         };
-        Self { source, offset: 0 }
+        Self {
+            path: path.into(),
+            source,
+            offset: 0,
+        }
     }
 }
 
@@ -113,10 +165,12 @@ pub fn run(
     ])?;
     let mut screen = Screen::enter()?;
     let mut browser = Browser::default();
-    let grouped: Vec<_> = graph.groups().into_values().flatten().collect();
+    let base = View::new(graph, "Graph");
+    let mut scope = None;
     loop {
-        let nodes = browser.displayed_nodes(&graph, &grouped);
-        browser.draw(&mut screen.output, &graph, nodes, dimensions, use_color)?;
+        let view = scope.as_ref().unwrap_or(&base);
+        let nodes = browser.displayed_nodes(view);
+        browser.draw(&mut screen.output, view, dimensions, use_color)?;
         loop {
             #[cfg(unix)]
             if let Some(signal) = interrupts.pending().next() {
@@ -153,7 +207,7 @@ pub fn run(
                     if matches!(key.code, KeyCode::Char('o' | 'O')) {
                         let open_link = key.code == KeyCode::Char('O');
                         let command = browser
-                            .handoff_location(open_link, workspace, &graph, nodes)
+                            .handoff_location(open_link, workspace, &view.graph, nodes)
                             .and_then(|(path, line)| {
                                 let relative = Path::new(path);
                                 workspace
@@ -182,8 +236,23 @@ pub fn run(
                             }
                             Err(message) => browser.status = Some(message),
                         }
+                    } else if browser.graph
+                        && browser.preview.is_none()
+                        && browser.legend.is_none()
+                        && browser.matrix.is_none()
+                        && matches!(key.code, KeyCode::Char('d' | 'f' | 'x'))
+                    {
+                        let note = nodes.get(browser.selected).copied();
+                        match view.narrowed(key.code, note) {
+                            Ok(next) => {
+                                scope = next;
+                                browser.reselect(scope.as_ref().unwrap_or(&base), note);
+                                browser.link_offset = 0;
+                            }
+                            Err(message) => browser.status = Some(message.into()),
+                        }
                     } else {
-                        browser.input(key.code, workspace, &graph, &grouped);
+                        browser.input(key.code, workspace, view);
                     }
                     break;
                 }
@@ -201,19 +270,31 @@ impl Browser {
         graph: &Graph<'a>,
         nodes: &[&'a Document],
     ) -> Result<(&'a str, Option<NonZeroUsize>), String> {
-        let note = nodes
-            .get(self.selected)
-            .copied()
-            .ok_or("No note selected")?;
+        if self.legend.is_some() {
+            return Err("Close the legend before opening a note".into());
+        }
+        let note = if let Some(preview) = &self.preview {
+            nodes.iter().copied().find(|note| note.path == preview.path)
+        } else {
+            nodes.get(self.selected).copied()
+        }
+        .ok_or("No note selected")?;
         if !open_link {
             return Ok((&note.path, None));
         }
         if !self.graph || self.preview.is_some() {
             return Err("Open a link from the graph view".into());
         }
-        let edge = outgoing(graph, Some(note))
-            .get(self.link_offset)
-            .ok_or("No outgoing link selected")?;
+        let links = outgoing(graph, Some(note));
+        let edge = if let Some(matrix) = &self.matrix {
+            let (_, column) = matrix.selection();
+            nodes
+                .get(column)
+                .and_then(|target| links.iter().find(|edge| edge.to == target.path))
+        } else {
+            links.get(self.link_offset)
+        }
+        .ok_or("No outgoing link selected")?;
         // A path remains useful as a preview key, but heading lines and
         // resolved destinations can change after the browser was opened.
         let fresh = Index::build(workspace, &[])
@@ -236,25 +317,25 @@ impl Browser {
         Ok((edge.to, line.and_then(NonZeroUsize::new)))
     }
 
-    fn displayed_nodes<'a, 'b>(
-        &self,
-        graph: &'a Graph<'b>,
-        grouped: &'a [&'b Document],
-    ) -> &'a [&'b Document] {
+    fn displayed_nodes<'a, 'b>(&self, view: &'a View<'b>) -> &'a [&'b Document] {
         if self.graph && self.grouped {
-            grouped
+            &view.grouped
         } else {
-            &graph.nodes
+            &view.graph.nodes
         }
     }
 
-    fn input(
-        &mut self,
-        key: KeyCode,
-        workspace: &Workspace,
-        graph: &Graph<'_>,
-        grouped: &[&Document],
-    ) {
+    fn reselect(&mut self, view: &View<'_>, note: Option<&Document>) {
+        self.selected = note
+            .and_then(|note| {
+                self.displayed_nodes(view)
+                    .iter()
+                    .position(|item| item.path == note.path)
+            })
+            .unwrap_or(0);
+    }
+
+    fn input(&mut self, key: KeyCode, workspace: &Workspace, view: &View<'_>) {
         if let Some(preview) = &mut self.preview {
             match key {
                 KeyCode::Esc => self.preview = None,
@@ -269,8 +350,41 @@ impl Browser {
             }
             return;
         }
-        let nodes = self.displayed_nodes(graph, grouped);
+        if let Some(offset) = &mut self.legend {
+            match key {
+                KeyCode::Esc | KeyCode::Char('?') => self.legend = None,
+                KeyCode::Down | KeyCode::Char('j') => {
+                    *offset = (*offset + 1).min(view.labels.len().saturating_sub(1));
+                }
+                KeyCode::Up | KeyCode::Char('k') => *offset = offset.saturating_sub(1),
+                _ => {}
+            }
+            return;
+        }
+        let nodes = self.displayed_nodes(view);
+        let node_count = nodes.len();
         let current = nodes.get(self.selected).copied();
+        let matrix_target = self
+            .matrix
+            .as_ref()
+            .and_then(|matrix| nodes.get(matrix.selection().1))
+            .copied();
+        if let Some(matrix) = &mut self.matrix {
+            match key {
+                KeyCode::Esc | KeyCode::Char('m') => self.matrix = None,
+                KeyCode::Enter => {
+                    if let Some(note) = matrix_target {
+                        self.preview = Some(Preview::open(workspace, &note.path));
+                    }
+                }
+                _ => {
+                    matrix.input(key, node_count);
+                    self.selected = matrix.selection().0;
+                    self.link_offset = 0;
+                }
+            }
+            return;
+        }
         match key {
             KeyCode::Tab | KeyCode::Char('g') if key == KeyCode::Tab || self.graph => {
                 if key == KeyCode::Tab {
@@ -278,22 +392,18 @@ impl Browser {
                 } else {
                     self.grouped = !self.grouped;
                 }
-                if let Some(note) = current {
-                    let ordered = self.displayed_nodes(graph, grouped);
-                    self.selected = ordered
-                        .iter()
-                        .position(|item| item.path == note.path)
-                        .unwrap_or(0);
-                }
+                self.reselect(view, current);
             }
-            KeyCode::Down | KeyCode::Char('j') => self.select(1, nodes.len()),
-            KeyCode::Up | KeyCode::Char('k') => self.select(-1, nodes.len()),
+            KeyCode::Char('m') if self.graph => self.matrix = Some(Matrix::new(self.selected)),
+            KeyCode::Char('?') if self.graph => self.legend = Some(0),
+            KeyCode::Down | KeyCode::Char('j') => self.select(1, node_count),
+            KeyCode::Up | KeyCode::Char('k') => self.select(-1, node_count),
             KeyCode::Left | KeyCode::Char('h') if self.graph => {
                 self.link_offset = self.link_offset.saturating_sub(1);
             }
             KeyCode::Right | KeyCode::Char('l') if self.graph => {
-                self.link_offset =
-                    (self.link_offset + 1).min(outgoing(graph, current).len().saturating_sub(1));
+                self.link_offset = (self.link_offset + 1)
+                    .min(outgoing(&view.graph, current).len().saturating_sub(1));
             }
             KeyCode::Enter => {
                 if let Some(note) = current {
@@ -315,12 +425,13 @@ impl Browser {
     fn draw(
         &self,
         output: &mut Stdout,
-        graph: &Graph<'_>,
-        nodes: &[&Document],
+        view: &View<'_>,
         size: (u16, u16),
         use_color: bool,
     ) -> io::Result<()> {
         let (width, height) = size;
+        let nodes = self.displayed_nodes(view);
+        let graph = &view.graph;
         queue!(output, Clear(ClearType::All))?;
         if width < 18 || height < 6 {
             row(output, width, 0, "Terminal too small", None)?;
@@ -328,8 +439,13 @@ impl Browser {
         }
 
         if let Some(preview) = &self.preview {
-            let path = &nodes[self.selected].path;
-            row(output, width, 0, &format!("Preview: {path}"), None)?;
+            row(
+                output,
+                width,
+                0,
+                &format!("Preview: {}", preview.path),
+                None,
+            )?;
             for (line, text) in (1..height - 1).zip(preview.source.lines().skip(preview.offset)) {
                 row(output, width, line, text, None)?;
             }
@@ -345,14 +461,41 @@ impl Browser {
             return output.flush();
         }
 
+        if let Some(offset) = self.legend {
+            row(output, width, 0, "Label legend", None)?;
+            for (line, (label, count)) in (1..height - 1).zip(view.labels.iter().skip(offset)) {
+                let name = label.unwrap_or("(unlabeled)");
+                let color = label.filter(|_| use_color).map(label_color);
+                row(output, width, line, &format!("{name} ({count})"), color)?;
+            }
+            row(
+                output,
+                width,
+                height - 1,
+                self.status
+                    .as_deref()
+                    .unwrap_or("j/k scroll  Esc back  q quit"),
+                None,
+            )?;
+            return output.flush();
+        }
+        if let Some(matrix) = &self.matrix {
+            for (line, text) in (0..height - 1).zip(matrix.draw(graph, nodes, (width, height - 1)))
+            {
+                row(output, width, line, &text, None)?;
+            }
+            let footer = self
+                .status
+                .as_deref()
+                .unwrap_or("Esc back  Enter preview  o note  O link  q quit");
+            row(output, width, height - 1, footer, None)?;
+            return output.flush();
+        }
         let title = if self.graph {
             format!(
-                "{} ({} notes, {} links)",
-                if self.grouped {
-                    "Graph by label"
-                } else {
-                    "Graph"
-                },
+                "{}{} ({} notes, {} links)",
+                view.title,
+                if self.grouped { " by label" } else { "" },
                 nodes.len(),
                 graph.edges.len()
             )
@@ -401,7 +544,7 @@ impl Browser {
             {
                 row(output, width, line, &format!("  -> {}", edge.to), None)?;
             }
-            "Tab list  g group  Enter preview  j/k notes  h/l links  o note  O link  q quit"
+            "Tab list  m matrix  ? legend  d local  f label  x reset  g group  Enter preview  o/O open"
         } else {
             "Tab graph  Enter preview  j/k notes  o open  q quit"
         };

@@ -160,6 +160,33 @@ def check_browsing(binary, workspace):
         terminal.expect("grouped graph preserves selection and edge", b"Graph by label",
                         after=terminal.send(b"g"), pattern=grouped + rb".*" + edge)
         terminal.expect("ungrouped graph", b"Graph (", after=terminal.send(b"g"), pattern=edge)
+        terminal.expect("label legend", b"Label legend", b"archived (1)", b"paper (1)",
+                        after=terminal.send(b"?"))
+        terminal.expect("return from legend", b"Graph (", after=terminal.send(b"\x1b"), pattern=edge)
+
+        terminal.expect("matrix initial cell", b"Matrix", b"From: " + SOURCE,
+                        b"To: " + SOURCE, b"Link: no", after=terminal.send(b"m"))
+        terminal.expect("matrix directed cell", b"To: " + TARGET, b"Link: yes",
+                        after=terminal.send(b"l"))
+        terminal.expect("matrix zoom changes cell width", b"[  x]", after=terminal.send(b"+"))
+        after = terminal.checkpoint()
+        terminal.resize(4, 24)
+        terminal.expect("tiny matrix redraw", b"Terminal too small", after=after)
+        after = terminal.checkpoint()
+        terminal.resize(24, 100)
+        terminal.expect("matrix focus survives resize", b"To: " + TARGET, b"[  x]", after=after)
+        terminal.expect("matrix target preview", b"Preview:", TARGET_LINE, after=terminal.send(b"\r"))
+        terminal.expect("return from matrix preview", b"Matrix", after=terminal.send(b"\x1b"))
+        terminal.expect("return from matrix", b"Graph (", after=terminal.send(b"\x1b"), pattern=edge)
+
+        terminal.expect("local scope", b"Local graph: " + SOURCE,
+                        after=terminal.send(b"d"), pattern=edge)
+        terminal.expect("clear local scope", b"Graph (2 notes, 1 links)", after=terminal.send(b"x"))
+        terminal.send(b"j")
+        terminal.expect("label scope cuts incident edges", b"Graph tag: archived (1 notes, 0 links)",
+                        after=terminal.send(b"f"))
+        terminal.expect("clear label scope", b"Graph (2 notes, 1 links)", after=terminal.send(b"x"))
+        terminal.send(b"k")
         terminal.expect("source preview", b"Preview:", SOURCE_LINE, after=terminal.send(b"\r"))
         # Read until the next frame: a lone Escape may need the TUI's input timeout.
         terminal.expect("return to graph", b"Graph", after=terminal.send(b"\x1b"), pattern=edge)
@@ -269,6 +296,15 @@ def check_handoff(binary, workspace):
         terminal.expect("return from heading handoff", b"Graph", after=terminal.send(b"O"))
         args, restored = json.loads(record.read_text(encoding="utf-8"))
         assert args == ["+5", "--", str((workspace / target).resolve())] and restored
+
+        terminal.expect("handoff matrix", b"Matrix", after=terminal.send(b"m"))
+        terminal.expect("selected matrix edge", b"To: " + target.encode(), b"Link: yes",
+                        after=terminal.send(b"l"))
+        terminal.expect("return from matrix edge handoff", b"Matrix", b"To: " + target.encode(),
+                        after=terminal.send(b"O"))
+        args, restored = json.loads(record.read_text(encoding="utf-8"))
+        assert args == ["+5", "--", str((workspace / target).resolve())] and restored
+        terminal.expect("back to graph after matrix handoff", b"Graph", after=terminal.send(b"\x1b"))
 
         (workspace / target).write_text("# Title\n\nNew line\nText\n\n## Details\n", encoding="utf-8")
         terminal.expect("updated heading handoff", b"Graph", after=terminal.send(b"O"))

@@ -1,5 +1,6 @@
 mod args;
 mod editor_tags;
+mod graph_matrix;
 mod handoff;
 mod tui;
 

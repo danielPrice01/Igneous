@@ -173,6 +173,58 @@ fn groups_by_exact_primary_label_and_sorts_members_without_reordering_the_graph(
 }
 
 #[test]
+fn scoped_graph_projects_the_original_snapshot_without_reintroducing_edges() {
+    let fixture = Fixture::new();
+    for (name, source) in [
+        ("a.md", "---\ntags: [paper]\n---\n[b](b.md) [c](c.md)"),
+        ("b.md", "---\ntags: [paper]\n---\n[a](a.md) [c](c.md)"),
+        ("c.md", "---\ntags: [paper, archived]\n---\n[d](d.md)"),
+        (
+            "d.md",
+            "---\ntags: [paper]\n---\n# Isolated after filtering",
+        ),
+    ] {
+        fs::write(fixture.0.join(name), source).unwrap();
+    }
+    let index = fixture.index();
+    let graph = Graph::filtered(
+        &index,
+        Filter {
+            exclude: &["archived"],
+            ..Filter::default()
+        },
+    );
+    let local = graph.one_hop("a.md").unwrap();
+    assert_eq!(
+        local
+            .nodes
+            .iter()
+            .map(|node| node.path.as_str())
+            .collect::<Vec<_>>(),
+        ["a.md", "b.md"]
+    );
+    assert_eq!(
+        local.edges,
+        [
+            Edge {
+                from: "a.md",
+                to: "b.md"
+            },
+            Edge {
+                from: "b.md",
+                to: "a.md"
+            }
+        ]
+    );
+    assert!(graph.one_hop("c.md").is_none());
+    let focused = graph.subset(|document| document.path == "d.md");
+    assert_eq!(focused.nodes.len(), 1);
+    assert!(focused.edges.is_empty());
+    assert!(graph.subset(|_| false).nodes.is_empty());
+    assert_eq!(graph.nodes.len(), 3);
+}
+
+#[test]
 fn builds_an_empty_graph_from_an_empty_workspace() {
     let index = Fixture::new().index();
     let graph = Graph::from_index(&index);

@@ -68,7 +68,19 @@ It starts in the document list. Press Tab to toggle the graph, j/k or the
 arrow keys to select a note, and h/l or Left/Right to scroll outgoing
 links. In the graph, g toggles grouping by primary label, with unlabeled
 notes first and notes within each group ordered by path. Regrouping keeps
-the selected note. Enter opens a read-only preview of up to 16 KiB of source; j/k or
+the selected note. `?` shows a label legend with counts and the same colors
+as the graph. `d` narrows the current graph to the selected note and its
+incoming and outgoing one-hop neighbors. `f` retains notes with the selected
+note's primary tag. `x` clears these interactive scopes and returns to the
+launch-time snapshot, keeping the startup filters.
+
+Press `m` to open the directed adjacency matrix. Rows are sources and
+columns are targets. `x` marks a directed link, `.` marks no link, and
+brackets mark the focused cell. Move with arrows or h/j/k/l, page eight
+cells with H/J/K/L or PageUp/PageDown, and zoom with `+`/`-`. The detail
+lines identify the focused endpoints and whether the edge exists. Enter
+previews the target, and Esc returns to the graph. Outside the matrix, Enter
+previews the selected note. Preview shows up to 16 KiB of source; j/k or
 Up/Down scrolls and Esc returns. The graph uses each note's bytewise-lowest
 label for its color. Use `--no-color` or a nonempty `NO_COLOR` to keep the
 label text without coloring. q and Ctrl-C restore terminal settings and
@@ -77,8 +89,9 @@ terminating with the original signal. Non-terminal or JSON-mode use exits with s
 terminal I/O errors exit with status 3. The list and graph are a launch-time
 snapshot; restart to rescan. Preview reads the currently saved source.
 
-Press o to open the selected note in an editor. In the graph, O opens the
-first visible outgoing link, at its heading line when the reference has a
+Press o to open the selected note in an editor. O opens the first visible
+outgoing link in the graph or the focused directed edge in the matrix, at
+its heading line when the reference has a
 unique destination within the target. The link is resolved again before
 handoff so stale links do not launch the editor at an old heading line.
 If the edge has links to different

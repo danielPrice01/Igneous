@@ -124,7 +124,10 @@ pub fn help(command: Option<Command>) -> String {
                     Tab switches list/graph; Enter previews, Esc returns.\n\
                     j/k or Up/Down moves; h/l or Left/Right scrolls graph links.\n\
                      g toggles label grouping in the graph.\n\
-                     o opens the note; O opens the first visible graph link.\n\
+                     m opens the directed matrix; arrows or hjkl move.\n\
+                     H/J/K/L or PageUp/PageDown move eight cells; +/- zooms, Esc returns.\n\
+                     d shows one hop, f narrows by label, x resets, ? opens the label legend.\n\
+                     o opens the note; O opens the visible graph link or selected matrix edge.\n\
                      q or Ctrl-C quits.\n",
                 );
             }

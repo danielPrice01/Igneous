@@ -99,12 +99,19 @@ suggestion links to the source.
 `tui` starts in the document list. Press `Tab` for the graph, `j`/`k` or
 Up/Down to select a note, and `h`/`l` or Left/Right to scroll its outgoing
 links. In the graph, `g` toggles grouping by primary label while keeping the
-selected note. `Enter` previews up to 16 KiB of source, `j`/`k` scrolls it, and
+selected note. `?` shows the label legend. `d` narrows to a one-hop local
+graph, `f` narrows by the selected note's primary tag, and `x` restores the
+launch-time filtered graph. `m` opens the directed matrix: arrows or `hjkl`
+move its source/target focus, `H/J/K/L` or `PageUp`/`PageDown` move eight
+cells, `+`/`-` zoom, and `Esc` returns. In the matrix,
+`Enter` previews the target; elsewhere it previews the selected note.
+Preview shows up to 16 KiB of source, `j`/`k` scrolls it, and
 `Esc` returns. `q` or `Ctrl-C` exits successfully. Labels use terminal
 colors by default; `--no-color` or a nonempty `NO_COLOR` disables them.
 Non-terminal use and `--json tui` produce usage errors (exit 2).
-Press `o` to open a note in an editor, or `O` in the graph to open the first
-visible link at its resolved heading when unambiguous. `--editor EXE` defaults
+Press `o` to open a note in an editor, or `O` to open the first visible graph
+link or the focused matrix edge at its resolved heading when unambiguous.
+`--editor EXE` defaults
 to `nvim`; supply one vi-compatible executable name or path, without shell
 arguments. `--nvim-server ADDR` explicitly targets an existing Neovim instance;
 use a Neovim executable in that mode. The TUI returns to its previous view
