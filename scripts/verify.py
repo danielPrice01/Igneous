@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags")
+CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags", "graph")
 OWNER_TESTS = {
     "navigation": "owner_navigation.lua",
     "editing": "owner_editing.lua",
@@ -125,7 +125,7 @@ def run_owner(directory, profile):
 
 
 def check_lua(directory):
-    paths = ("lua", "plugin", "tests/probes/nvim.lua", "tests/phase1", "tests/phase2")
+    paths = ("lua", "plugin", "tests/probes/nvim.lua", "tests/phase1", "tests/phase2", "tests/phase3")
     runtime = Path(os.environ.get("IGNEOUS_NVIM_RUNTIME", ""))
     if not runtime.is_absolute() or not (runtime / "lua/vim/_meta/api.lua").is_file():
         raise ValueError("set IGNEOUS_NVIM_RUNTIME to the Neovim 0.10.0 runtime directory")
@@ -163,7 +163,7 @@ def run(selector, directory, feature):
     elif selector == "nvim":
         version("nvim", r"NVIM v(\d+\.\d+\.\d+).*", (0, 10, 0), os.getenv("VERIFY_NVIM"))
         headless(ROOT / "tests/probes/nvim.lua", directory)
-    elif selector in ("backend", "parity"):
+    elif selector in ("backend", "parity", "graph"):
         executable, env = build_backend(directory)
         if selector == "parity":
             env["IGNEOUS_TEST_BACKEND"] = str(executable)
@@ -171,6 +171,9 @@ def run(selector, directory, feature):
             return
         workspace = directory / "notes"
         workspace.mkdir()
+        if selector == "graph":
+            headless(ROOT / "tests/phase3/graph.lua", workspace, ROOT, executable)
+            return
         headless(ROOT / "tests/phase2/backend.lua", workspace, ROOT, executable)
         live_workspace = directory / "live notes"
         live_workspace.mkdir()

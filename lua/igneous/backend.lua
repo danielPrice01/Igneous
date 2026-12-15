@@ -18,6 +18,14 @@ local function complete(state, documents, err)
   end
 end
 
+local function complete_graph(state, graph, err)
+  local done = state.graph_done
+  state.graph_done = nil
+  if done then
+    done(graph, err)
+  end
+end
+
 local function release(state)
   if active ~= state then
     return false
@@ -38,10 +46,11 @@ end
 local function fail(state, err)
   if release(state) then
     kill(state)
-    if state.status and state.on_background_error then
+    if state.status and state.on_background_error and not state.graph_done then
       state.on_background_error(err)
     end
     complete(state, nil, err)
+    complete_graph(state, nil, err)
   end
 end
 
@@ -150,6 +159,9 @@ local function reply(state, frame)
     if method == "workspace/refresh" and state.status then
       complete(state, nil, err)
       next_poll(state)
+    elseif method == "workspace/graph" and state.status then
+      complete_graph(state, nil, err)
+      next_poll(state)
     else
       fail(state, err)
     end
@@ -158,6 +170,7 @@ local function reply(state, frame)
 
   local result = message.result
   if method == "initialize" and type(result) == "table" and result.version == 1 then
+    state.supports_graph = vim.islist(result.methods) and vim.tbl_contains(result.methods, "workspace/graph")
     if vim.islist(result.methods) and vim.tbl_contains(result.methods, "workspace/watch") then
       watch(state)
     else
@@ -168,6 +181,13 @@ local function reply(state, frame)
     state.deadline = vim.defer_fn(function()
       fail(state, "backend shutdown timed out")
     end, 10000)
+  elseif method == "workspace/graph" then
+    if type(result) ~= "table" or not vim.islist(result.nodes) or not vim.islist(result.edges) then
+      fail(state, "backend sent an invalid graph")
+      return
+    end
+    complete_graph(state, result)
+    next_poll(state)
   elseif type(result) ~= "table" or not natural(result.documents) then
     fail(state, "backend sent an incompatible reply")
   elseif method == "workspace/watch" then
@@ -205,7 +225,7 @@ end
 -- on_background_error, when supplied, reports one fatal failure of an established live session.
 function M.refresh(executable, root, done, on_background_error)
   if active then
-    if active.done then
+    if active.done or active.graph_done then
       done(nil, "backend refresh is already running")
       return
     end
@@ -281,6 +301,25 @@ function M.refresh(executable, root, done, on_background_error)
     callback = M.stop,
   })
   send(state, "initialize", { versions = { 1 }, root = root })
+end
+
+--- Refresh and query the graph through the active workspace backend.
+function M.graph(executable, root, done, on_background_error)
+  M.refresh(executable, root, function(_, err)
+    if err then
+      done(nil, err)
+      return
+    end
+    local state = active
+    if not state or not state.supports_graph then
+      done(nil, "backend does not support workspace graphs")
+      return
+    end
+    state.graph_done = done
+    close(state.poll)
+    state.poll = nil
+    send(state, "workspace/graph", vim.empty_dict())
+  end, on_background_error)
 end
 
 -- Read the latest status without starting a process.

@@ -1,0 +1,84 @@
+local repository, executable = arg[1], arg[2]
+vim.opt.runtimepath:prepend(repository)
+local api = vim.api
+local igneous = require("igneous")
+
+vim.fn.writefile({ "# A", "", "[to B](b.md) [again](b.md)" }, "a.md")
+vim.fn.writefile({ "# B", "", "[to A](a.md)" }, "b.md")
+vim.fn.writefile({ "# Isolated" }, "風.md")
+vim.cmd.edit("a.md")
+local source_window = api.nvim_get_current_win()
+local source = api.nvim_get_current_buf()
+local original = api.nvim_buf_get_lines(source, 0, -1, false)
+
+igneous.setup({ backend = executable })
+assert(vim.fn.exists(":IgneousGraph") == 2, "Graph command not registered")
+assert(not package.loaded["igneous.graph"], "Graph module loads before it is used")
+vim.cmd.IgneousGraph("invalid")
+assert(not package.loaded["igneous.backend"], "Invalid arguments started the backend")
+
+local function graph(mode, arrow, extra)
+  if mode then
+    vim.cmd.IgneousGraph(mode)
+  else
+    vim.cmd.IgneousGraph()
+  end
+  assert(
+    vim.wait(5000, function()
+      return vim.bo.filetype == "igneous-graph"
+    end),
+    "Graph did not open"
+  )
+  local window, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  assert(window ~= source_window and buf ~= source)
+  assert(vim.bo.buftype == "nofile" and vim.bo.readonly and not vim.bo.modifiable)
+  local expected = {
+    ("Igneous graph (%d notes, 2 links)"):format(extra and 4 or 3),
+    "",
+    "a.md",
+    "  " .. arrow .. " b.md",
+    "b.md",
+    "  " .. arrow .. " a.md",
+    "風.md",
+    "  (no outgoing links)",
+  }
+  if extra then
+    table.insert(expected, 7, "new.md")
+    table.insert(expected, 8, "  (no outgoing links)")
+  end
+  assert(vim.deep_equal(api.nvim_buf_get_lines(buf, 0, -1, false), expected))
+  assert(vim.deep_equal(api.nvim_buf_get_lines(source, 0, -1, false), original))
+  return window, buf
+end
+
+local window, buf = graph("ascii", "->")
+vim.cmd.close()
+assert(not api.nvim_buf_is_valid(buf) and not api.nvim_win_is_valid(window))
+vim.fn.writefile({ "# Added while the backend stays active" }, "new.md")
+window, buf = graph(nil, "→", true)
+igneous.teardown()
+assert(vim.fn.exists(":IgneousGraph") == 0)
+assert(not api.nvim_buf_is_valid(buf) and not api.nvim_win_is_valid(window))
+assert(api.nvim_get_current_win() == source_window)
+
+igneous.setup({ backend = executable })
+local interrupted
+api.nvim_create_autocmd("BufWinEnter", {
+  callback = function(event)
+    if vim.bo[event.buf].filetype == "igneous-graph" then
+      interrupted = event.buf
+      igneous.teardown()
+      return true
+    end
+  end,
+})
+vim.cmd.IgneousGraph()
+assert(
+  vim.wait(5000, function()
+    return interrupted ~= nil
+  end),
+  "Graph never reached BufWinEnter"
+)
+assert(vim.fn.exists(":IgneousGraph") == 0)
+assert(not api.nvim_buf_is_valid(interrupted), "Reentrant teardown left a graph buffer")
+assert(api.nvim_get_current_win() == source_window)

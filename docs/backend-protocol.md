@@ -17,7 +17,7 @@ Example transcript, one frame per line, alternating client and server:
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"versions":[1],"root":"/notes"}}
-{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/refresh","workspace/watch"]}}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"]}}
 {"jsonrpc":"2.0","id":2,"method":"workspace/refresh","params":{}}
 {"jsonrpc":"2.0","id":2,"result":{"documents":12}}
 {"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}
@@ -42,6 +42,14 @@ change; edits that leave those facts unchanged do not advance it. `stale`
 reports a failed scan while retaining the last successful snapshot. The
 worker waits 500 ms between full scans; this is an idle interval and not
 a detection deadline. No unsolicited messages are sent to the editor.
+
+`workspace/graph`, when advertised, accepts `{}` and returns
+`{nodes:[path,...],edges:[{from,to},...]}` for the most recent committed
+workspace snapshot. It does not scan or modify files. With no snapshot yet,
+it returns `-32002`; an oversized result returns `-32005`. Paths are exact
+workspace-relative identifiers. Nodes include isolated notes and are sorted
+by bytewise UTF-8 path. Edges are distinct directed pairs, sorted by source
+then target, for resolved explicit links only.
 
 `shutdown` stops acceptance of work, cancels outstanding requests, sends their terminal replies before its own reply, flushes and exits. On stdin EOF terminate without waiting for more data. On disconnect, the client fails pending requests, discards partial frames and never matches an old reply against a restarted child.
 

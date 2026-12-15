@@ -66,6 +66,14 @@ COMMANDS                                                    *igneous-commands*
                         Unsafe edits, including replacements that would
                         remove comments, are refused.
 
+                                                                 *:IgneousGraph*
+:IgneousGraph [MODE]     Refresh the working-directory workspace and open
+                        its graph in a read-only split below the current
+                        window. MODE is `unicode` (default) or `ascii`.
+                        All indexed notes appear, including isolated notes.
+                        Arrows point from a note to its resolved targets.
+                        Close the split with `:close`.
+
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.
 

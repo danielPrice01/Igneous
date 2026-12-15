@@ -6,7 +6,8 @@ local command = "IgneousToggle"
 local command_description = "Toggle Igneous rendering in the current Markdown buffer"
 local refresh_command = "IgneousRefresh"
 local tags_command = "IgneousTags"
-local config, autocmds, presentation, backend, tags, last_error, registered_commands
+local graph_command = "IgneousGraph"
+local config, autocmds, presentation, backend, tags, graph_view, last_error, registered_commands
 local attached = {}
 
 local function record_error(err)
@@ -138,6 +139,32 @@ local function edit_tags(request)
   end)
 end
 
+local function show_graph(request)
+  if config.backend == false then
+    report_backend_error("workspace graphs are disabled")
+    return
+  end
+  local mode = request.args == "" and "unicode" or request.args
+  if mode ~= "unicode" and mode ~= "ascii" then
+    report_backend_error("expected :IgneousGraph [unicode|ascii]")
+    return
+  end
+  backend = backend or require("igneous.backend")
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  backend.graph(config.backend, vim.fn.getcwd(), function(graph, err)
+    if err then
+      report_backend_error(err)
+    elseif api.nvim_get_current_win() == win and api.nvim_get_current_buf() == buf then
+      -- Avoid changing focus if the user navigated while the graph was loading.
+      graph_view = graph_view or require("igneous.graph")
+      local _, open_error = graph_view.open(graph, mode, win)
+      if open_error then
+        report_backend_error(open_error)
+      end
+    end
+  end, report_backend_error)
+end
+
 --- Apply editor configuration, using defaults for omitted options.
 ---@param opts? { enabled?: boolean, filetypes?: string[], backend?: string|false, cli?: string|false }
 function M.setup(opts)
@@ -148,7 +175,7 @@ function M.setup(opts)
 
   if not config then
     local existing = api.nvim_get_commands({})
-    for _, name in ipairs({ command, refresh_command, tags_command }) do
+    for _, name in ipairs({ command, refresh_command, tags_command, graph_command }) do
       if existing[name] then
         error("igneous.setup: :" .. name .. " is already defined", 2)
       end
@@ -165,11 +192,22 @@ function M.setup(opts)
       nargs = "+",
       force = false,
     })
+    api.nvim_create_user_command(graph_command, show_graph, {
+      desc = "Open the workspace graph in a read-only split",
+      nargs = "?",
+      complete = function(lead)
+        return vim.tbl_filter(function(mode)
+          return vim.startswith(mode, lead)
+        end, { "unicode", "ascii" })
+      end,
+      force = false,
+    })
     existing = api.nvim_get_commands({})
     registered_commands = {
       [command] = existing[command],
       [refresh_command] = existing[refresh_command],
       [tags_command] = existing[tags_command],
+      [graph_command] = existing[graph_command],
     }
     autocmds = {
       api.nvim_create_autocmd({ "FileType", "BufEnter", "BufWinEnter" }, {
@@ -238,6 +276,10 @@ function M.teardown()
   if tags then
     tags.stop(true)
     tags = nil
+  end
+  if graph_view then
+    graph_view.teardown()
+    graph_view = nil
   end
   local commands = api.nvim_get_commands({})
   for name, original in pairs(registered_commands) do

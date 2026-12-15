@@ -20,6 +20,7 @@ using the same Cargo home as the verifier.
 | `backend` | Build the pinned private backend and exercise lazy, asynchronous Neovim refresh, live index updates, failure and teardown in isolated workspaces. The Rust suite separately tests the wire protocol. |
 | `parity` | Compare the shared core, public CLI and private backend against one fixture before and after an atomic save. Covers a Unicode path, malformed metadata and Unix symlink containment. |
 | `tags` | Build the `igneous` executable and exercise Neovim tag editing, undo, byte preservation, malformed input and stale-write rejection. |
+| `graph` | Build the private backend and compare the native Unicode and ASCII graph views on the same fixture, including directed cycles, isolated notes, read-only buffers and teardown. |
 | `ledger [FEATURE_ID]` | Run the ledger test suite, then validate the planning ledger, optionally for one feature (e.g. `python scripts/verify.py ledger A01`). |
 | `editor [FEATURE_ID]` | Run the isolated Phase 1 headless editor tests; choose `G01`, `A01`, `A02`, or `G03` to run one feature. |
 | `lua` | Run StyLua, Luacheck and LuaLS against the editor code and test fixtures, using the pinned Neovim 0.10.0 definitions in both lanes. |

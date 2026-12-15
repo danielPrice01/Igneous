@@ -1,3 +1,4 @@
+:IgneousGraph	igneous.txt	/*:IgneousGraph*
 :IgneousRefresh	igneous.txt	/*:IgneousRefresh*
 :IgneousTags	igneous.txt	/*:IgneousTags*
 :IgneousToggle	igneous.txt	/*:IgneousToggle*
