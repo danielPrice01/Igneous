@@ -88,7 +88,7 @@ pub fn edit(source: &str, tags: &[String]) -> Result<Option<Edit>, String> {
         let offset = source.find('\n').expect("header has an opening line") + 1;
         let (range, replacement) = match layout.tags {
             Some(range) => replace_list(header, range, flow)?,
-            None => insert_list(header, layout.root, expected.len() > 1, &flow, newline)?,
+            None => insert_list(header, &layout, &flow, newline),
         };
         Edit {
             range: offset + range.start..offset + range.end,
@@ -119,27 +119,27 @@ fn describe(error: metadata::Diagnostic) -> String {
 
 fn insert_list(
     header: &str,
-    root: Option<usize>,
-    has_other_fields: bool,
+    layout: &metadata::Layout,
     flow: &str,
     newline: &str,
-) -> Result<(Range<usize>, String), String> {
-    let mut indent = "";
-    if let Some(root) = root {
+) -> (Range<usize>, String) {
+    if let Some(root) = layout.root {
         if header[root..].starts_with('{') {
             let point = root + 1;
-            let separator = if has_other_fields { ", " } else { "" };
-            return Ok((point..point, format!("tags: {flow}{separator}")));
-        }
-        indent = &header[line_start(header, root)..root];
-        if !indent.bytes().all(|byte| byte == b' ') {
-            return Err("could not determine the root mapping indentation".into());
+            let separator = if layout.first_key.is_some() { ", " } else { "" };
+            return (point..point, format!("tags: {flow}{separator}"));
         }
     }
-    Ok((
+    let indent = layout.first_key.map_or("", |key| {
+        let start = line_start(header, key);
+        let prefix = &header[start..key];
+        let spaces = prefix.len() - prefix.trim_start_matches(' ').len();
+        &prefix[..spaces]
+    });
+    (
         header.len()..header.len(),
         format!("{indent}tags: {flow}{newline}"),
-    ))
+    )
 }
 
 fn replace_list(

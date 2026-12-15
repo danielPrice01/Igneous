@@ -28,7 +28,9 @@ the locked filesystem and YAML dependencies. The Neovim minimum is unchanged.
 - **B03/B04:** `python3 scripts/verify.py rust B03` and `rust B04` exercise
   canonical `tags`, preservation of invalid fields for inspection, duplicate
   warnings and exact all/any/exclude filters. All three tests failed against
-  the initial stubs. Explicit editor label edits are still unavailable.
+  the initial stubs. The completion follow-up adds explicit `:IgneousTags`.
+  The `tags` selector checks the command, one-step undo, BOM and CRLF byte
+  preservation, invalid input, stale disk/buffer edits, and a no-op.
 - **B05:** `python3 scripts/verify.py rust B05` checks portable ordering,
   tag filtering and continued indexing after malformed or oversized inputs.
   Linux-only fixtures cover non-Unicode paths and distinct case spellings.
@@ -37,7 +39,8 @@ the locked filesystem and YAML dependencies. The Neovim minimum is unchanged.
   explicit refresh after a failed traversal. Both tests failed against the
   initial stubs. Independent review and a paused-scan regression verified
   that dropping the watcher neither joins pending I/O nor starts a queued
-  refresh. The worker polls and is not yet wired to a frontend.
+  refresh. The completion follow-up connects the polling worker to the
+  Neovim workspace backend after the first explicit refresh.
 
 The full offline verifier passed on macOS arm64 with Neovim 0.10.0 /
 Rust 1.85.0 and Neovim 0.12.4 / Rust 1.100.1. On Rust 1.85.0,
@@ -69,8 +72,6 @@ integrated Cargo lockfile. The complete local verifier and all four selectors
 above passed on both macOS toolchain lanes. `python3 scripts/verify.py owner`
 also passed with the pinned owner fixtures on Neovim 0.12.4. Cross-compilation of all Rust
 targets passed for Windows MSVC and Linux GNU at Rust 1.85.0.
-Native Windows/Linux and hosted matrix checks are still pending.
-
 Hosted candidate `63c0d32ec3c28df632bc1044067bc2ad04086749`
 ([run 49420337652](https://github.com/danielPrice01/Igneous/actions/runs/49420337652)):
 both Ubuntu lanes and minimum macOS passed. Both Windows lanes failed in the
@@ -79,8 +80,30 @@ macOS passed the main verifier but the disabled Igneous control in the pinned
 Tree-sitter fixture did not observe the asynchronously parsed inline highlight
 on its first redraw. The follow-up exercises both CRLF and LF for skill
 inventory/examples and waits for the same required highlight in the fixture.
-The follow-up candidate still needs hosted verification.
+
+The follow-up, `fcc71a9e7ab3252b41df80be310b4e604368fde4`, passed all six
+native minimum/current jobs on Windows, Ubuntu and macOS in
+[run 49422409717](https://github.com/danielPrice01/Igneous/actions/runs/49422409717).
+The current macOS job also passed the pinned owner-plugin suite.
 
 Independent skill verification compared the full CLI inventory with
 recursive help, ran the documented examples, and checked the Neovim command
 and defaults on both supported macOS lanes.
+
+The completion follow-up adds a persistent Neovim index and checks that
+real Neo-tree and Oil operations update exact path membership after
+creation, rename and deletion. Both plugin load orders and the combined
+stack passed with the pinned fixtures on macOS. The final integrated
+candidate still needs hosted verification.
+The Phase 2 follow-up adds `python3 scripts/verify.py parity` for the
+architecture's same-workspace core, CLI and backend check. It passed locally
+on Rust 1.85.0 and 1.100.1.
+
+Review follow-ups covered inserting first tags into existing frontmatter,
+and ordinary and forced saves after a same-mtime file replacement. The
+backend follow-up covers cancelled refresh publication, recovery alongside
+an unreadable note, background crash and timeout reporting, and graceful
+process shutdown. The full offline verifier passed with Neovim 0.10.0 /
+Rust 1.85.0 and Neovim 0.12.4 / Rust 1.100.1 on macOS; the pinned owner
+suite passed on the latter lane. Phase signoff additionally requires the
+hosted matrix and independent verification of the integrated candidate.

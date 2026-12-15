@@ -53,5 +53,7 @@ Creates, edits, atomic replacements, renames and deletes are reflected after
 reconciliation. Changes that occur and disappear between scans may never
 appear. Stopping the worker does not wait for filesystem I/O already in
 progress, and that scan cannot publish after the watcher is dropped.
-The CLI and `:IgneousRefresh` request fresh scans explicitly. They do not
-start the optional polling worker.
+The CLI creates a fresh snapshot for each invocation. `:IgneousRefresh`
+starts a live index on first use and requests a fresh scan on subsequent
+calls. With an older backend that does not support watching, it still
+works as a one-shot scan.

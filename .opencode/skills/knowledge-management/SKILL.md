@@ -122,7 +122,8 @@ Buffers above 2,000 lines or 64 KiB of buffer text stay in source view.
 | Neovim command | Use |
 | --- | --- |
 | `:IgneousToggle` | Toggle rendering for the current eligible buffer, including any other split displaying it. Run it again to restore rendering. The setting lasts until the buffer detaches, such as when it unloads. Takes no arguments and does not write the note. |
-| `:IgneousRefresh [DIR]` | Run a one-shot, read-only workspace scan with the private `igneous-backend` executable and report the note count. `DIR` defaults to Neovim's current working directory. Run it again for subsequent changes; it does not subscribe to background updates. |
+| `:IgneousRefresh [DIR]` | Start a read-only live workspace index with the private `igneous-backend` executable and report the note count. `DIR` defaults to Neovim's current working directory. Later calls request an immediate refresh. Older backends without watch support perform one-shot scans. |
+| `:IgneousTags JSON_ARRAY` | Replace the current note's tags with a JSON array of exact strings, e.g. `:IgneousTags ["systems/io", "to read"]`. `[]` clears tags. The change is one undo step in the buffer and requires `:write` to save. Start from a saved, unchanged regular UTF-8 note with LF or CRLF (up to 8 MiB). Malformed metadata and replacements that would discard comments are refused. If the file changes on disk before saving, reload and apply the edit again. |
 | `:checkhealth igneous` | Check the Neovim version requirement, whether the parsers can load, lifecycle status and the latest reported Igneous error, if any. Does not start rendering. |
 | `:help igneous-setup`, `:help igneous-commands`, `:help :IgneousToggle`, `:help igneous-teardown` | Open the included Neovim help for setup, commands, the toggle and teardown. |
 
@@ -133,6 +134,7 @@ require("igneous").setup({
   enabled = true,
   filetypes = { "markdown" },
   backend = "igneous-backend",
+  cli = "igneous",
 })
 ```
 
@@ -140,7 +142,9 @@ Use `enabled = false` to disable rendering everywhere. `filetypes` is a list of 
 
 Build the optional backend with `cargo build --locked -p igneous-backend`.
 Put it on `PATH`, set `backend` to the executable path, or set `backend = false`
-to disable refresh. Teardown stops an active refresh and removes both commands.
+to disable refresh. Tag editing uses the `igneous` executable on `PATH`; set
+`cli` to its path or `false` to disable tag edits. Teardown stops the live
+index and pending tag edits and removes Igneous's commands.
 
 Phase 1 checks cover stock Neovim and isolated fixtures for the owner's pinned plugin revisions. The tests use controlled configurations rather than loading the owner's live configuration.
 

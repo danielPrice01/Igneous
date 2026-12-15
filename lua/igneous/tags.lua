@@ -4,6 +4,7 @@ local api = vim.api
 local uv = vim.uv
 local M = {}
 local pending = {}
+local guards = {}
 local header_limit = 64 * 1024
 local file_limit = 8 * 1024 * 1024
 local request_limit = 1024 * 1024
@@ -46,10 +47,17 @@ local function same_file(first, current)
     and current.ctime.nsec == first.ctime.nsec
 end
 
+local function read_flags()
+  local constants = uv.constants
+  if constants.O_NONBLOCK then
+    return constants.O_RDONLY + constants.O_NONBLOCK + (constants.O_NOFOLLOW or 0)
+  end
+  return "r"
+end
+
 local function read_file(name, size, done)
   -- Nonblocking on Unix in case a regular file is replaced by a pipe.
-  local flags = uv.constants.O_NONBLOCK and (uv.constants.O_RDONLY + uv.constants.O_NONBLOCK) or "r"
-  uv.fs_open(name, flags, 0, function(open_error, fd)
+  uv.fs_open(name, read_flags(), 0, function(open_error, fd)
     if open_error or not fd then
       done(nil)
       return
@@ -60,6 +68,68 @@ local function read_file(name, size, done)
       end)
     end)
   end)
+end
+
+local function clear_guard(buf)
+  local ids = guards[buf]
+  if ids then
+    guards[buf] = nil
+    for _, id in ipairs(ids) do
+      pcall(api.nvim_del_autocmd, id)
+    end
+  end
+end
+
+local function protect_write(buf, name, stat, original_bytes)
+  clear_guard(buf)
+  local function normalized_path(path)
+    local absolute = vim.fn.fnamemodify(path, ":p")
+    local parent = vim.fn.resolve(vim.fs.dirname(absolute))
+    local normalized = vim.fs.normalize(vim.fs.joinpath(parent, vim.fs.basename(absolute)))
+    return vim.fn.has("win32") == 1 and normalized:lower() or normalized
+  end
+  local canonical = normalized_path(name)
+  local function original_path(event)
+    return normalized_path(event.match) == canonical
+  end
+  local function verify_disk()
+    if not same_file(stat, uv.fs_lstat(name)) then
+      return false
+    end
+    local fd = uv.fs_open(name, read_flags(), 0)
+    if not fd then
+      return false
+    end
+    local bytes = same_file(stat, uv.fs_fstat(fd)) and uv.fs_read(fd, stat.size + 1, 0)
+    return uv.fs_close(fd) and bytes == original_bytes and same_file(stat, uv.fs_lstat(name))
+  end
+  guards[buf] = {
+    api.nvim_create_autocmd({ "BufWritePre", "FileWritePre" }, {
+      buffer = buf,
+      desc = "Refuse writing an Igneous tag edit over a changed note",
+      callback = function(event)
+        if original_path(event) and not verify_disk() then
+          error("Igneous: note changed on disk; reload it before saving tags", 0)
+        end
+      end,
+    }),
+    api.nvim_create_autocmd({ "BufWritePost", "FileWritePost" }, {
+      buffer = buf,
+      desc = "Release the Igneous tag edit guard after saving",
+      callback = function(event)
+        if original_path(event) then
+          clear_guard(buf)
+        end
+      end,
+    }),
+    api.nvim_create_autocmd({ "BufReadPost", "BufWipeout" }, {
+      buffer = buf,
+      desc = "Release the Igneous tag edit guard after reload or wipeout",
+      callback = function()
+        clear_guard(buf)
+      end,
+    }),
+  }
 end
 
 local function header_prefix(lines, newline, eol)
@@ -127,7 +197,6 @@ local function plan(executable, request, done)
     { executable, "--_editor-tags-v1" },
     {
       stdin = request,
-      timeout = 10000,
       stderr = false,
       stdout = function(err, data)
         if err then
@@ -195,6 +264,9 @@ function M.edit(buf, executable, json_args, done)
   local function finish(changed, err)
     if pending[buf] == state then
       pending[buf] = nil
+      if state.deadline and not state.deadline:is_closing() then
+        state.deadline:close()
+      end
       done(changed, err)
     end
   end
@@ -266,11 +338,21 @@ function M.edit(buf, executable, json_args, done)
             elseif edit == vim.NIL then
               finish(false)
             else
-              finish(apply(state, source, edit, newline, empty))
+              local changed, apply_error = apply(state, source, edit, newline, empty)
+              if changed then
+                protect_write(buf, name, stat, bytes)
+              end
+              finish(changed, apply_error)
             end
           end)
           if started and pending[buf] == state then
             state.process = process
+            state.deadline = vim.defer_fn(function()
+              if pending[buf] == state then
+                pcall(process.kill, process, 9)
+                finish(nil, "tag helper timed out")
+              end
+            end, 10000)
           elseif started then
             pcall(process.kill, process, 9)
           else
@@ -283,13 +365,21 @@ function M.edit(buf, executable, json_args, done)
 end
 
 --- Cancel outstanding previews and prevent edits after plugin teardown.
-function M.stop()
+function M.stop(clear_guards)
   for _, state in pairs(pending) do
     if state.process then
       pcall(state.process.kill, state.process, 9)
     end
+    if state.deadline and not state.deadline:is_closing() then
+      state.deadline:close()
+    end
   end
   pending = {}
+  if clear_guards then
+    for buf in pairs(guards) do
+      clear_guard(buf)
+    end
+  end
 end
 
 return M

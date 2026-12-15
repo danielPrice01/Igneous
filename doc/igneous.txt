@@ -28,6 +28,7 @@ Configuration is optional. To apply the defaults explicitly: >lua
       enabled = true,
       filetypes = { "markdown" },
       backend = "igneous-backend",
+      cli = "igneous",
     })
 <
 `enabled` is a boolean. Set it to `false` to disable rendering everywhere.
@@ -35,6 +36,8 @@ Configuration is optional. To apply the defaults explicitly: >lua
 buffers. Add a filetype only if its contents can be parsed as Markdown.
 `backend` is the executable name on $PATH, a path to the executable, or
 `false` to disable backend refresh. It does not affect rendering.
+`cli` is the executable name or path used for tag editing, or `false`
+to disable it. It does not affect rendering or workspace refresh.
 
 `setup()` can be called before or after the runtime plugin loads. Subsequent
 calls replace the previous configuration, using defaults for omitted options.
@@ -50,8 +53,18 @@ COMMANDS                                                    *igneous-commands*
                                                                *:IgneousRefresh*
 :IgneousRefresh [DIR]   Scan the selected workspace and report its note count.
                         DIR defaults to Neovim's current working directory.
-                        Starts the optional backend on demand and does not
-                        write notes. The command times out after ten seconds.
+                        Starts the optional live index on demand. Later
+                        calls refresh it immediately. Does not write notes.
+                        Backend requests time out after ten seconds.
+
+                                                                  *:IgneousTags*
+:IgneousTags JSON_ARRAY Replace the canonical tags of the current note. For
+                        example: `:IgneousTags ["systems/io", "to read"]`.
+                        `[]` clears the tags. The edit is one undo step;
+                        use `:write` to save it. Requires a saved, unchanged
+                        regular UTF-8 note (LF/CRLF, up to 8 MiB).
+                        Unsafe edits, including replacements that would
+                        remove comments, are refused.
 
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.

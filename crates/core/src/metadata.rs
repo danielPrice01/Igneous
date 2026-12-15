@@ -51,6 +51,7 @@ pub(crate) fn extract_header(source: &[u8]) -> Result<Option<&str>, Diagnostic> 
 #[derive(Default)]
 pub(crate) struct Layout {
     pub root: Option<usize>,
+    pub first_key: Option<usize>,
     pub tags: Option<Range<usize>>,
 }
 
@@ -61,6 +62,7 @@ pub(crate) fn parse_header(header: &str) -> Result<(Metadata, Layout), Diagnosti
         parser: Parser::new_from_str(header),
         remaining: MAX_EVENTS,
         tags: None,
+        first_key: None,
         sequence_end: None,
     };
     reader.next()?; // Stream start.
@@ -87,6 +89,7 @@ pub(crate) fn parse_header(header: &str) -> Result<(Metadata, Layout), Diagnosti
     }
     let layout = Layout {
         root: Some(root_start),
+        first_key: reader.first_key.map(|mark| reader.offset(mark)),
         tags: reader
             .tags
             .map(|(start, end)| reader.offset(start)..reader.offset(end)),
@@ -100,6 +103,7 @@ struct Reader<'a> {
     parser: Parser<Chars<'a>>,
     remaining: usize,
     tags: Option<(Marker, Marker)>,
+    first_key: Option<Marker>,
     sequence_end: Option<Marker>,
 }
 
@@ -143,6 +147,9 @@ impl Reader<'_> {
                     let (event, key_mark) = self.next()?;
                     if event == Event::MappingEnd {
                         return Ok(Value::Mapping(map));
+                    }
+                    if depth == 0 && map.is_empty() {
+                        self.first_key = Some(key_mark);
                     }
                     let key = match event {
                         Event::Scalar(ref text, TScalarStyle::Plain, 0, None) if text == "<<" => {

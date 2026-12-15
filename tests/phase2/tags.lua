@@ -162,6 +162,79 @@ local function test()
   edit('["retry"]', true)
   assert(not called, "cancelled request called back after stop")
   assert(api.nvim_buf_get_lines(buf, 1, 2, false)[1] == 'tags: ["retry"]')
+
+  open("Command entry point\n")
+  vim.bo.filetype = "markdown"
+  local project = require("igneous")
+  project.setup({ cli = executable })
+  vim.cmd([=[IgneousTags ["systems/io", "label with spaces"]]=])
+  assert(
+    vim.wait(5000, function()
+      return vim.bo.modified
+    end),
+    ":IgneousTags did not edit the current buffer"
+  )
+  assert(api.nvim_buf_get_lines(0, 1, 2, false)[1] == 'tags: ["systems/io", "label with spaces"]')
+  assert(read() == "Command entry point\n")
+  vim.cmd.undo()
+  assert(not vim.bo.modified)
+
+  local saved = "---\ntitle: Paper\ntags: [old]\n---\nOriginal\n"
+  open(saved)
+  local uv = vim.uv --[[@as table]]
+  local seconds = os.time() - 60
+  assert(uv.fs_utime(path, seconds, seconds))
+  vim.cmd.edit({ args = { path }, bang = true })
+  vim.bo.filetype = "markdown"
+  edit('["new"]', true)
+  assert(api.nvim_buf_get_lines(0, 2, 3, false)[1] == 'tags: ["new"]')
+  local rename = vim.fs.joinpath(dir, "same-mtime.tmp")
+  local external = saved:gsub("Original", "External")
+  write(external, rename)
+  assert(uv.fs_utime(rename, seconds, seconds))
+  assert(vim.fn.rename(rename, path) == 0)
+  for _, bang in ipairs({ false, true }) do
+    local written, refusal = pcall(vim.cmd.write, { bang = bang })
+    assert(not written and tostring(refusal):find("Igneous: note changed on disk", 1, true), tostring(refusal))
+  end
+  assert(read() == external and vim.bo.modified)
+  vim.cmd.edit({ args = { path }, bang = true })
+  edit('["retry after reload"]', true)
+  vim.cmd.write()
+  assert(read() == external:gsub("%[old%]", '["retry after reload"]'))
+
+  open("Stalled helper\n")
+  local system, defer = vim.system, vim.defer_fn
+  local fire, killed
+  rawset(vim, "system", function()
+    return {
+      kill = function(_, signal)
+        killed = signal
+      end,
+    }
+  end)
+  rawset(vim, "defer_fn", function(callback)
+    fire = callback
+    return {
+      is_closing = function()
+        return true
+      end,
+    }
+  end)
+  local err
+  tags.edit(api.nvim_get_current_buf(), executable, '["timed out"]', function(_, failure)
+    err = failure
+  end)
+  assert(vim.wait(5000, function()
+    return fire ~= nil
+  end))
+  fire()
+  assert(killed == 9 and err and err:find("timed out", 1, true))
+  rawset(vim, "system", system)
+  rawset(vim, "defer_fn", defer)
+  edit('["retry after timeout"]', true)
+  project.teardown()
+  assert(vim.fn.exists(":IgneousTags") == 0)
 end
 
 local ok, err = xpcall(test, debug.traceback)

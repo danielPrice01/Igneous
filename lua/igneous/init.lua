@@ -1,11 +1,12 @@
 local api = vim.api
 local M = {}
 
-local defaults = { enabled = true, filetypes = { "markdown" }, backend = "igneous-backend" }
+local defaults = { enabled = true, filetypes = { "markdown" }, backend = "igneous-backend", cli = "igneous" }
 local command = "IgneousToggle"
 local command_description = "Toggle Igneous rendering in the current Markdown buffer"
 local refresh_command = "IgneousRefresh"
-local config, autocmds, presentation, backend, last_error, registered_commands
+local tags_command = "IgneousTags"
+local config, autocmds, presentation, backend, tags, last_error, registered_commands
 local attached = {}
 
 local function record_error(err)
@@ -36,6 +37,9 @@ local function validate(opts)
   end
   if options.backend ~= false and (type(options.backend) ~= "string" or options.backend == "") then
     error("igneous.setup: backend must be an executable name or path, or false", 3)
+  end
+  if options.cli ~= false and (type(options.cli) ~= "string" or options.cli == "") then
+    error("igneous.setup: cli must be an executable name or path, or false", 3)
   end
   return options
 end
@@ -94,6 +98,11 @@ local function toggle()
   end
 end
 
+local function report_backend_error(err)
+  record_error(err)
+  vim.notify("Igneous: " .. err, vim.log.levels.WARN)
+end
+
 local function refresh(request)
   if config.backend == false then
     vim.notify("Igneous: backend refresh is disabled", vim.log.levels.WARN)
@@ -103,16 +112,34 @@ local function refresh(request)
   local root = request.args == "" and vim.fn.getcwd() or vim.fn.fnamemodify(request.args, ":p")
   backend.refresh(config.backend, root, function(documents, err)
     if err then
-      record_error(err)
-      vim.notify("Igneous: " .. err, vim.log.levels.WARN)
+      report_backend_error(err)
     else
       vim.notify(("Igneous: indexed %d documents"):format(documents))
+    end
+  end, report_backend_error)
+end
+
+local function edit_tags(request)
+  local buf = api.nvim_get_current_buf()
+  if config.cli == false or not eligible(buf) then
+    vim.notify("Igneous: tag edits are disabled for this buffer", vim.log.levels.WARN)
+    return
+  end
+  tags = tags or require("igneous.tags")
+  tags.edit(buf, config.cli, request.args, function(changed, err)
+    if err then
+      record_error(err)
+      vim.notify("Igneous: " .. err, vim.log.levels.WARN)
+    elseif changed then
+      vim.notify("Igneous: tags updated in the buffer")
+    else
+      vim.notify("Igneous: tags already match")
     end
   end)
 end
 
 --- Apply editor configuration, using defaults for omitted options.
----@param opts? { enabled?: boolean, filetypes?: string[], backend?: string|false }
+---@param opts? { enabled?: boolean, filetypes?: string[], backend?: string|false, cli?: string|false }
 function M.setup(opts)
   local options = validate(opts)
   if vim.fn.has("nvim-0.10") ~= 1 then
@@ -121,7 +148,7 @@ function M.setup(opts)
 
   if not config then
     local existing = api.nvim_get_commands({})
-    for _, name in ipairs({ command, refresh_command }) do
+    for _, name in ipairs({ command, refresh_command, tags_command }) do
       if existing[name] then
         error("igneous.setup: :" .. name .. " is already defined", 2)
       end
@@ -133,8 +160,17 @@ function M.setup(opts)
       complete = "dir",
       force = false,
     })
+    api.nvim_create_user_command(tags_command, edit_tags, {
+      desc = "Replace frontmatter tags with a JSON array of strings",
+      nargs = "+",
+      force = false,
+    })
     existing = api.nvim_get_commands({})
-    registered_commands = { [command] = existing[command], [refresh_command] = existing[refresh_command] }
+    registered_commands = {
+      [command] = existing[command],
+      [refresh_command] = existing[refresh_command],
+      [tags_command] = existing[tags_command],
+    }
     autocmds = {
       api.nvim_create_autocmd({ "FileType", "BufEnter", "BufWinEnter" }, {
         desc = "Check Igneous buffer eligibility",
@@ -156,11 +192,26 @@ function M.setup(opts)
           detach(event.buf)
         end,
       }),
+      api.nvim_create_autocmd("VimLeavePre", {
+        desc = "Stop the Igneous workspace backend",
+        callback = function()
+          if backend then
+            backend.stop()
+          end
+          if tags then
+            tags.stop(true)
+          end
+        end,
+      }),
     }
   end
 
   if backend and config and config.backend ~= options.backend then
     backend.stop()
+  end
+  if tags and config then
+    -- An asynchronous preview was authorized against the previous configuration.
+    tags.stop()
   end
   config, last_error = options, nil
   for buf in pairs(attached) do
@@ -183,6 +234,10 @@ function M.teardown()
   if backend then
     backend.stop()
     backend = nil
+  end
+  if tags then
+    tags.stop(true)
+    tags = nil
   end
   local commands = api.nvim_get_commands({})
   for name, original in pairs(registered_commands) do
@@ -222,6 +277,13 @@ end
 -- Read by :checkhealth without activating presentation.
 function M._status()
   return config ~= nil, config and config.enabled, last_error
+end
+
+-- Read the active workspace index without starting a subprocess.
+function M._workspace_contains(relative)
+  if backend then
+    return backend.contains(relative)
+  end
 end
 
 return M

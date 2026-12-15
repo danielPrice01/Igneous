@@ -49,4 +49,14 @@ every note. Filtering uses exact strings without normalization or case folding.
 
 Explicit future edits must preserve unrelated header and body bytes, unknown fields, line endings and concurrent changes. Refuse an edit when that guarantee cannot be made; editor label edits must participate in undo. Format conversion, placeholder authors and generated citations are never defaults.
 
+`:IgneousTags JSON_ARRAY` is an explicit, undoable Neovim edit. It replaces
+the canonical list in the current saved Markdown note and never saves the
+buffer itself. It preserves unrelated source and refuses stale input or
+tag forms it cannot edit without discarding comments.
+After an edit, a normal Neovim save to the original file also checks the
+pre-edit file contents and identity; if they changed, reload the note
+before applying tags again.
+Saving still uses Neovim's normal write behavior, including options that
+intentionally affect file bytes, such as `fixendofline`.
+
 Acceptance fixtures: frontmatter absent, empty or unterminated; CRLF/BOM; quoted punctuation and Unicode; nested unknown keys; repeated key versus repeated label; scalar tags; alias or excessive nesting; concurrent replacement during an explicit edit. Verify diagnostics, filter membership and byte-for-byte source preservation separately.

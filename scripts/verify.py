@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend")
+CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags")
 OWNER_TESTS = {
     "navigation": "owner_navigation.lua",
     "editing": "owner_editing.lua",
@@ -22,7 +22,7 @@ OWNER_TESTS = {
 RUST_TESTS = {
     "B01": ("workspace",),
     "B02": ("frontmatter", "metadata"),
-    "B03": ("labels",),
+    "B03": ("labels", "tag_edits"),
     "B04": ("labels",),
     "B05": ("index",),
     "B06": ("watch",),
@@ -81,6 +81,14 @@ def headless(test, directory, *arguments, env=None):
           "-l", test, *arguments, cwd=directory, env=env or nvim_environment(directory))
 
 
+def build_backend(directory):
+    target = directory / "target"
+    env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(target)}
+    check("cargo", "build", "--offline", "--locked", "-p", "igneous-backend", env=env)
+    executable = target / "debug" / ("igneous-backend.exe" if os.name == "nt" else "igneous-backend")
+    return executable, env
+
+
 def run_owner(directory, profile):
     source = Path(os.environ.get("IGNEOUS_OWNER_REPOS", ""))
     if not source.is_absolute() or not source.is_dir():
@@ -99,6 +107,7 @@ def run_owner(directory, profile):
             files.extractall(pack / name)
 
     profiles = [profile] if profile else OWNER_TESTS
+    backend = build_backend(directory)[0] if "navigation" in profiles else None
     for name in profiles:
         orders = [("baseline",), ("owner-first",), ("igneous-first",)] if name == "combined" else [()]
         for arguments in orders:
@@ -109,6 +118,8 @@ def run_owner(directory, profile):
                 home.mkdir()
                 env["HOME"] = env["USERPROFILE"] = str(home)
                 env["IGNEOUS_OWNER_PLUGINS"] = str(pack)
+                if name == "navigation":
+                    env["IGNEOUS_TEST_BACKEND"] = str(backend)
                 headless(suite / OWNER_TESTS[name], working, *arguments, env=env)
 
 
@@ -151,14 +162,24 @@ def run(selector, directory, feature):
     elif selector == "nvim":
         version("nvim", r"NVIM v(\d+\.\d+\.\d+).*", (0, 10, 0), os.getenv("VERIFY_NVIM"))
         headless(ROOT / "tests/probes/nvim.lua", directory)
-    elif selector == "backend":
-        target = directory / "target"
-        env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(target)}
-        check("cargo", "build", "--offline", "--locked", "-p", "igneous-backend", env=env)
-        executable = target / "debug" / ("igneous-backend.exe" if os.name == "nt" else "igneous-backend")
+    elif selector in ("backend", "parity"):
+        executable, env = build_backend(directory)
+        if selector == "parity":
+            env["IGNEOUS_TEST_BACKEND"] = str(executable)
+            check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--test", "workspace_parity", "--", "--ignored", env=env)
+            return
         workspace = directory / "notes"
         workspace.mkdir()
         headless(ROOT / "tests/phase2/backend.lua", workspace, ROOT, executable)
+        live_workspace = directory / "live notes"
+        live_workspace.mkdir()
+        headless(ROOT / "tests/phase2/live_index.lua", live_workspace, ROOT, executable)
+    elif selector == "tags":
+        target = directory / "target"
+        env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(target)}
+        check("cargo", "build", "--offline", "--locked", "-p", "igneous", env=env)
+        executable = target / "debug" / ("igneous.exe" if os.name == "nt" else "igneous")
+        headless(ROOT / "tests/phase2/tags.lua", directory, executable)
     elif selector == "rust":
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(directory / "target")}
         if feature:

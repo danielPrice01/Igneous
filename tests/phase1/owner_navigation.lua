@@ -137,10 +137,11 @@ local scenarios = {
     -- The pin passes ripgrep's one-based column directly to the cursor API.
     equal({ 3, 5 }, api.nvim_win_get_cursor(0), "Telescope grep opens match as in the disabled baseline")
   end,
-  ["neo-tree.nvim"] = function(directory, path)
+  ["neo-tree.nvim"] = function(directory, path, _, check_index)
     local target = directory .. "/tree-entry.md"
     local renamed = directory .. "/tree-renamed.md"
     equal(0, vim.fn.writefile({ "# Tree entry" }, target), "write tree fixture")
+    check_index("tree-entry.md", true)
     vim.cmd.Neotree({ "filesystem", "focus", "dir=" .. directory })
     local state = require("neo-tree.sources.manager").get_state("filesystem")
     local renderer = require("neo-tree.ui.renderer")
@@ -173,6 +174,8 @@ local scenarios = {
     focus(renamed)
     equal(0, vim.fn.filereadable(target), "Neo-tree removed old name")
     equal({ "# Tree entry" }, vim.fn.readfile(renamed), "Neo-tree rename preserved contents")
+    check_index("tree-entry.md", false)
+    check_index("tree-renamed.md", true)
     inputs.confirm = function(_, callback)
       callback(true)
     end
@@ -181,14 +184,16 @@ local scenarios = {
     await("Neo-tree deletes the selected file and refreshes the tree", function()
       return vim.fn.filereadable(renamed) == 0 and state.tree:get_node(renamed) == nil
     end)
+    check_index("tree-renamed.md", false)
     vim.cmd.Neotree("close")
     edit(path)
   end,
-  ["oil.nvim"] = function(directory, path)
+  ["oil.nvim"] = function(directory, path, _, check_index)
     local oil = require("oil")
     local target = directory .. "/oil-entry.md"
     local renamed = directory .. "/oil-renamed.md"
     equal(0, vim.fn.writefile({ "# Oil entry" }, target), "write Oil fixture")
+    check_index("oil-entry.md", true)
     local function find(name)
       local line
       await("Oil lists " .. name, function()
@@ -230,10 +235,13 @@ local scenarios = {
     save()
     equal(0, vim.fn.filereadable(target), "Oil removed old name")
     equal({ "# Oil entry" }, vim.fn.readfile(renamed), "Oil rename preserved contents")
+    check_index("oil-entry.md", false)
+    check_index("oil-renamed.md", true)
     row = find("oil-renamed.md")
     api.nvim_buf_set_lines(0, row - 1, row, false, {})
     save()
     equal(0, vim.fn.filereadable(renamed), "Oil deleted selected file")
+    check_index("oil-renamed.md", false)
     file_manager_buffer("oil")
     edit(path)
   end,
@@ -279,8 +287,14 @@ function fixture.run(root, pack, directory, selected, order)
     vim.opt.runtimepath:prepend(path)
   end
   local enabled = order ~= "disabled"
+  local manager = vim.tbl_contains(selected, "neo-tree.nvim") or vim.tbl_contains(selected, "oil.nvim")
+  local observe_index = enabled and manager
+  local project = require("igneous")
+  local backend = observe_index and vim.env.IGNEOUS_TEST_BACKEND
+  assert(not observe_index or backend, "owner verifier must provide the Phase 2 backend executable")
+  local config = { backend = backend or false }
   if order == "igneous-first" then
-    require("igneous").setup()
+    project.setup(config)
   end
   for _, name in ipairs(selected) do
     configure[name]()
@@ -291,12 +305,23 @@ function fixture.run(root, pack, directory, selected, order)
   edit(path)
   equal("markdown", vim.bo.filetype, "fixture filetype")
   if order == "plugins-first" then
-    require("igneous").setup()
+    project.setup(config)
+  end
+  local function check_index(relative, present)
+    if observe_index then
+      await("live index membership for " .. relative, function()
+        return project._workspace_contains(relative) == present
+      end)
+    end
+  end
+  if observe_index then
+    vim.cmd.IgneousRefresh()
+    check_index("navigation.md", true)
   end
   check_marker(enabled)
   for _, name in ipairs(selected) do
     local ok, failure = xpcall(function()
-      scenarios[name](directory, path, enabled)
+      scenarios[name](directory, path, enabled, check_index)
       equal(note, vim.fn.readfile(path), "navigation note preserved on disk")
       edit(path)
       equal(note, api.nvim_buf_get_lines(0, 0, -1, false), "navigation source preserved in editor")
@@ -305,7 +330,7 @@ function fixture.run(root, pack, directory, selected, order)
     assert(ok, name .. ": " .. tostring(failure))
   end
   if enabled then
-    require("igneous").teardown()
+    project.teardown()
   end
 end
 

@@ -102,3 +102,23 @@ fn rejects_malformed_metadata_invalid_labels_and_edits_that_might_remove_comment
     }
     assert!(edit("Body", &["a".repeat(64 * 1024)]).is_err());
 }
+#[test]
+fn inserts_first_tags_into_block_mapping_without_changing_existing_bytes() {
+    for (source, expected) in [
+        (
+            "---\ntitle: Paper\n---\nBody",
+            "---\ntitle: Paper\ntags: [\"new\"]\n---\nBody",
+        ),
+        (
+            "---\r\n  'title': Paper # keep\r\n---\r\nBody",
+            "---\r\n  'title': Paper # keep\r\n  tags: [\"new\"]\r\n---\r\nBody",
+        ),
+    ] {
+        let edit = igneous_core::labels::edit(source, &["new".to_owned()])
+            .unwrap()
+            .unwrap();
+        let mut actual = source.to_owned();
+        actual.replace_range(edit.range, &edit.replacement);
+        assert_eq!(actual, expected);
+    }
+}

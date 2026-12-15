@@ -1,9 +1,11 @@
 # Backend wire contract: v1
 
 `igneous-backend` is a private subprocess for Neovim integration. The editor
-starts it for `:IgneousRefresh`, then requests shutdown after that refresh.
-The command defaults to the working directory; callers can pass a directory
-explicitly. Rendering does not start the subprocess.
+starts it for `:IgneousRefresh`. It stays active to watch that workspace
+until the editor switches roots, stops the backend or exits. The command
+defaults to the working directory; callers can pass a directory explicitly.
+Rendering does not start the subprocess. With a version 1 backend that
+does not advertise `workspace/watch`, the editor uses one-shot refreshes.
 
 Private child process, binary stdin/stdout pipes, stderr for logs. Each frame is **one UTF-8 JSON object followed by one LF byte**; no BOM, blank lines, batches or pretty printing. Embedded newlines in strings must be JSON-escaped. The maximum is 1,048,576 bytes per object, excluding LF, in either direction. Split a byte stream at LF before decoding (a pipe read can bisect a code point or contain several frames). Enforce the bound while accumulating. This is a JSON-RPC 2.0 profile; its framing and application version are separate from `jsonrpc`.
 
@@ -15,7 +17,7 @@ Example transcript, one frame per line, alternating client and server:
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"versions":[1],"root":"/notes"}}
-{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/refresh"]}}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/refresh","workspace/watch"]}}
 {"jsonrpc":"2.0","id":2,"method":"workspace/refresh","params":{}}
 {"jsonrpc":"2.0","id":2,"result":{"documents":12}}
 {"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}
@@ -26,10 +28,20 @@ Example transcript, one frame per line, alternating client and server:
 
 `workspace/refresh` atomically replaces the session's in-memory snapshot after a successful scan and returns its nonnegative integer document count. Serialize scans and publication per workspace: a later refresh cannot start its scan until the preceding refresh has published, failed or been cancelled. Reconcile watcher events received during a scan before declaring the workspace up to date. Test with a changed note and a second refresh while the first scan is paused; the final snapshot must contain the change. Content diagnostics are not transport failures.
 
-The private backend performs full scans on request. Its Phase 2 Neovim
-consumer does not subscribe to background filesystem updates. Cancelling an
-active scan prevents publication; a filesystem operation in progress may
-still finish before the next queued scan begins.
+Cancelling an active scan prevents publication; a filesystem operation in
+progress may still finish before the next queued scan begins.
+
+`workspace/watch`, when advertised by `initialize`, starts a polling index
+on first request and reads its latest snapshot on subsequent requests.
+Pass `{}` or `{"paths":["relative/note.md"]}` with up to 16 nonempty
+workspace-relative Unicode identifiers of at most 4,096 UTF-8 bytes each.
+The result is `{documents,revision,stale}` with `contains` added for
+nonempty path queries, in the same order as the request. `documents` is a
+nonnegative count. `revision` starts at 1 and advances when indexed facts
+change; edits that leave those facts unchanged do not advance it. `stale`
+reports a failed scan while retaining the last successful snapshot. The
+worker waits 500 ms between full scans; this is an idle interval and not
+a detection deadline. No unsolicited messages are sent to the editor.
 
 `shutdown` stops acceptance of work, cancels outstanding requests, sends their terminal replies before its own reply, flushes and exits. On stdin EOF terminate without waiting for more data. On disconnect, the client fails pending requests, discards partial frames and never matches an old reply against a restarted child.
 
