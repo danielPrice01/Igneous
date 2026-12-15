@@ -19,6 +19,13 @@ pub struct Document {
     pub metadata: Option<Metadata>,
 }
 
+impl Document {
+    /// Return the bytewise-lowest exact label, or `None` if there are no tags.
+    pub fn primary_label(&self) -> Option<&str> {
+        self.tags.iter().map(String::as_str).min()
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub path: String,

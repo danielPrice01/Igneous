@@ -12,6 +12,7 @@ use igneous_core::graph::Graph;
 use igneous_core::index::{Diagnostic, Index};
 use igneous_core::labels::Filter;
 use igneous_core::metadata::Value as Metadata;
+use igneous_core::related;
 use igneous_core::workspace::Workspace;
 use serde_json::{json, Value};
 
@@ -126,14 +127,15 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
     }
     let current = std::env::current_dir().map_err(Failure::io)?;
     let workspace = Workspace::resolve(&current, root.as_deref(), None).map_err(Failure::io)?;
+    let single_note = match command {
+        Command::Inspect | Command::Validate => options.path.as_deref(),
+        _ => None,
+    };
     let snapshot = Index::build(&workspace, &[]).and_then(|index| {
         if let Some(error) = index.diagnostics().iter().find(|diagnostic| {
             command != Command::Tui
                 && diagnostic.code == "read_failed"
-                && options
-                    .path
-                    .as_ref()
-                    .is_none_or(|path| diagnostic.path == *path)
+                && single_note.is_none_or(|path| diagnostic.path == path)
         }) {
             return Err(io::Error::other(format!(
                 "{}: {}",
@@ -206,6 +208,10 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                 .collect();
             Ok((json!({"tags":tags}), tags.into_iter().cloned().collect()))
         }
+        Command::Related => related_report(
+            &index,
+            options.path.as_deref().expect("related requires PATH"),
+        ),
         Command::Inspect | Command::Validate => inspect(&index, command, options.path.as_deref()),
     }
 }
@@ -224,6 +230,44 @@ fn graph_report(graph: Graph<'_>) -> Report {
         })
         .collect();
     (json!({"nodes":nodes,"edges":edges}), lines)
+}
+
+fn related_report(index: &Index, path: &str) -> Result<Report, Failure> {
+    let related =
+        related::rank(index, path).ok_or_else(|| Failure::io(format!("note not found: {path}")))?;
+    let mut lines = vec![format!("Related notes for {path}:")];
+    let rows: Vec<_> = related
+        .iter()
+        .map(|note| {
+            let mut reasons = Vec::new();
+            if note.outgoing {
+                reasons.push("outgoing link".into());
+            }
+            if note.incoming {
+                reasons.push("incoming link".into());
+            }
+            if !note.shared_tags.is_empty() {
+                reasons.push(format!("shared tags: {}", note.shared_tags.join(", ")));
+            }
+            lines.push(format!(
+                "  {} ({}): {}",
+                note.path,
+                note.score,
+                reasons.join("; ")
+            ));
+            json!({
+                "path":note.path,
+                "score":note.score,
+                "shared_tags":note.shared_tags,
+                "outgoing":note.outgoing,
+                "incoming":note.incoming
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        lines.push("  (no suggestions)".into());
+    }
+    Ok((json!({"source":path,"related":rows}), lines))
 }
 
 fn inspect(index: &Index, command: Command, path: Option<&str>) -> Result<Report, Failure> {

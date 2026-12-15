@@ -52,6 +52,43 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn related_ranks_notes_and_explains_distinct_evidence() {
+    let fixture = Fixture::new();
+    for (path, text) in [
+        (
+            "a note.md",
+            "---\ntags: [paper]\n---\n[b](b.md) [again](b.md) [unresolved](missing.md)",
+        ),
+        ("b.md", "---\ntags: [paper]\n---\n[a](<a note.md>)"),
+        ("c.md", "---\ntags: [paper]\n---\n# Shared"),
+        ("d.md", "[a](<a note.md>)"),
+        ("e.md", "---\ntags: [Paper]\n---\n# Unrelated"),
+    ] {
+        fs::write(fixture.0.join(path), text).unwrap();
+    }
+    assert_eq!(
+        fixture.machine(0, &["related", "a note.md"]),
+        json!({
+            "source":"a note.md",
+            "related":[
+                {"path":"b.md","score":5,"shared_tags":["paper"],"outgoing":true,"incoming":true},
+                {"path":"d.md","score":2,"shared_tags":[],"outgoing":false,"incoming":true},
+                {"path":"c.md","score":1,"shared_tags":["paper"],"outgoing":false,"incoming":false}
+            ]
+        })
+    );
+    assert_eq!(
+        fixture.machine(0, &["related", "e.md"])["related"],
+        json!([])
+    );
+    assert_eq!(fixture.machine(3, &["related", "missing.md"])["code"], "io");
+    assert_eq!(
+        fixture.machine(2, &["related", "../a note.md"])["code"],
+        "usage"
+    );
+}
+
+#[test]
 fn tui_requires_a_terminal_and_rejects_machine_mode() {
     let fixture = Fixture::new();
     let output = fixture.cli(&[
@@ -84,7 +121,7 @@ fn inventory_help_and_version_do_not_need_a_workspace() {
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
     for command in [
-        "doctor", "refresh", "list", "graph", "tags", "inspect", "validate", "tui",
+        "doctor", "refresh", "list", "graph", "tags", "inspect", "validate", "tui", "related",
     ] {
         assert!(help
             .lines()
@@ -205,6 +242,7 @@ fn unreadable_notes_make_workspace_wide_results_fail() {
     let fixture = Fixture::new();
     let note = fixture.0.join("locked.md");
     fs::write(&note, "# Locked").unwrap();
+    fs::write(fixture.0.join("source.md"), "[locked](locked.md)").unwrap();
     fs::set_permissions(&note, fs::Permissions::from_mode(0o000)).unwrap();
     // Privileged test runners may still be able to read mode-000 files.
     if fs::read(&note).is_err() {
@@ -212,6 +250,7 @@ fn unreadable_notes_make_workspace_wide_results_fail() {
             assert_eq!(fixture.machine(3, &[command])["code"], "io");
         }
         assert_eq!(fixture.machine(3, &["inspect", "locked.md"])["code"], "io");
+        assert_eq!(fixture.machine(3, &["related", "source.md"])["code"], "io");
         assert_eq!(fixture.machine(4, &["doctor"])["code"], "failed_check");
     }
 }

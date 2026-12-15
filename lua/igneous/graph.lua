@@ -131,13 +131,13 @@ local function lines(graph, mode, center)
 end
 
 --- Open a scratch graph in a split of the calling window.
-function M.open(graph, mode, parent, colors, root, center)
+function M.open(graph, mode, parent, colors, workspace, center)
   local text, marks, rows = lines(graph, mode, center)
   if not text or not marks or not rows then
     return nil, "backend sent invalid graph paths, edges or labels"
   end
   local buf = api.nvim_create_buf(false, true)
-  local view = { root = root, rows = rows }
+  local view = { workspace = workspace, rows = rows }
   views[buf] = view -- Reserve ownership before options or opening can run hooks.
   api.nvim_create_autocmd("BufWipeout", {
     buffer = buf,
@@ -176,13 +176,13 @@ function M.open(graph, mode, parent, colors, root, center)
     return nil, "could not open graph split"
   end
   view.win = win
-  return true
+  return buf
 end
 
 function M.selection(buf, row)
   local view = views[buf]
   if view then
-    return view.root, view.rows[row]
+    return view.workspace, view.rows[row]
   end
 end
 

@@ -299,11 +299,9 @@ impl<W: Write> Session<W> {
                 .nodes
                 .iter()
                 .filter_map(|document| {
-                    // Indexed tags are sorted by their exact string values.
                     document
-                        .tags
-                        .first()
-                        .map(|label| (document.path.clone(), Value::String(label.clone())))
+                        .primary_label()
+                        .map(|label| (document.path.clone(), Value::String(label.into())))
                 })
                 .collect();
             result["labels"] = Value::Object(labels);

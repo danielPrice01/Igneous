@@ -1,6 +1,6 @@
 //! Global and local document graphs derived from a workspace snapshot.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::index::{Document, Index};
 use crate::labels::Filter;
@@ -56,6 +56,22 @@ impl<'a> Graph<'a> {
             nodes,
             edges: edges.into_iter().collect(),
         }
+    }
+
+    /// Group retained nodes by primary label, with unlabeled notes first.
+    /// Labels and paths within each group are ordered bytewise.
+    pub fn groups(&self) -> BTreeMap<Option<&'a str>, Vec<&'a Document>> {
+        let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for &document in &self.nodes {
+            groups
+                .entry(document.primary_label())
+                .or_default()
+                .push(document);
+        }
+        for members in groups.values_mut() {
+            members.sort_by_key(|document| document.path.as_str());
+        }
+        groups
     }
 
     /// Keep the center and its incoming and outgoing one-hop neighbors in the

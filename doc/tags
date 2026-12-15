@@ -1,4 +1,5 @@
 :IgneousGraph	igneous.txt	/*:IgneousGraph*
+:IgneousGraphOpen	igneous.txt	/*:IgneousGraphOpen*
 :IgneousLocalGraph	igneous.txt	/*:IgneousLocalGraph*
 :IgneousRefresh	igneous.txt	/*:IgneousRefresh*
 :IgneousTags	igneous.txt	/*:IgneousTags*

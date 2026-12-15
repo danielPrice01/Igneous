@@ -9,6 +9,7 @@ pub enum Command {
     Graph,
     Tags,
     Inspect,
+    Related,
     Validate,
     Tui,
 }
@@ -44,6 +45,12 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
         "inspect",
         " PATH",
         "Inspect a note's metadata and diagnostics",
+    ),
+    (
+        Command::Related,
+        "related",
+        " PATH",
+        "Rank related notes and show the evidence",
     ),
     (
         Command::Validate,
@@ -112,10 +119,14 @@ pub fn help(command: Option<Command>) -> String {
                     "\n--no-color  Use plain text labels and selection markers\n\n\
                     Tab switches list/graph; Enter previews, Esc returns.\n\
                     j/k or Up/Down moves; h/l or Left/Right scrolls graph links.\n\
-                    q or Ctrl-C quits.\n",
+                     g toggles label grouping in the graph.\n\
+                     q or Ctrl-C quits.\n",
                 );
             }
-            if matches!(command, Command::Inspect | Command::Validate) {
+            if matches!(
+                command,
+                Command::Inspect | Command::Related | Command::Validate
+            ) {
                 text.push_str("\nPATH is a workspace-relative note identifier. Use -- before a PATH starting with -.\n");
                 if matches!(command, Command::Validate) {
                     text.push_str("Without PATH, validate all indexed notes.\n");
@@ -209,7 +220,7 @@ pub fn parse(
                 values.push(tag);
             }
         }
-        Command::Inspect | Command::Validate => {
+        Command::Inspect | Command::Related | Command::Validate => {
             let positional = arguments.next();
             let explicit = positional.as_deref().is_some_and(|arg| arg == "--");
             let positional = if explicit {
@@ -223,8 +234,8 @@ pub fn parse(
                     return Err("unexpected option; use -- before a PATH starting with -".into());
                 }
                 options.path = Some(note_id(Path::new(text))?);
-            } else if matches!(command, Command::Inspect) {
-                return Err("inspect requires PATH".into());
+            } else if matches!(command, Command::Inspect | Command::Related) {
+                return Err(format!("{name} requires PATH"));
             }
         }
         Command::Doctor | Command::Refresh | Command::Tags => {}

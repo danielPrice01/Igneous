@@ -17,6 +17,7 @@ igneous [--workspace DIR] [--json] list [FILTER ...]
 igneous [--workspace DIR] [--json] graph [FILTER ...]
 igneous [--workspace DIR] [--json] tags
 igneous [--workspace DIR] [--json] inspect PATH
+igneous [--workspace DIR] [--json] related PATH
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous [--workspace DIR] [--json] search QUERY [FILTER ...]
 igneous [--workspace DIR] [--json] grep TEXT [FILTER ...]
@@ -38,6 +39,7 @@ and cannot escape. Use `--` before a note path starting with a hyphen.
 | `graph` | `nodes`: array of relative paths; `edges`: array of unique directed `{from,to}` pairs between retained nodes |
 | `tags` | `tags`: array of distinct label strings in bytewise UTF-8 order |
 | `inspect` | `path`, `metadata` (object or null), `diagnostics` as in [note format](metadata.md) |
+| `related` | `source`: the exact note identifier; `related`: ranked `{path,score,shared_tags,outgoing,incoming}` suggestions |
 | `validate` | `diagnostics` for one note or all notes; an empty array is valid |
 | `tui` | Interactive read-only document list, graph and plain Markdown preview; no machine output mode |
 
@@ -53,10 +55,20 @@ are ordered by `from` path then `to` path. Both endpoints must match the
 filters. Cycles are represented by their individual edges. In human output,
 the graph lists nodes and then edges as `from -> to`.
 
+`related PATH` ranks other notes by two points per resolved explicit link
+direction and one per distinct shared exact tag. `outgoing` means the source
+links to the suggestion, and `incoming` means the reverse. Shared tags are
+sorted by bytewise UTF-8 order. Suggestions sort by descending score and
+then ascending bytewise path. An unindexed source is exit 3; an indexed
+source with no evidence succeeds with `related: []`. Recommendations do
+not become graph edges.
+
 `tui` requires a terminal for both input and output and rejects `--json`.
 It starts in the document list. Press Tab to toggle the graph, j/k or the
 arrow keys to select a note, and h/l or Left/Right to scroll outgoing
-links. Enter opens a read-only preview of up to 16 KiB of source; j/k or
+links. In the graph, g toggles grouping by primary label, with unlabeled
+notes first and notes within each group ordered by path. Regrouping keeps
+the selected note. Enter opens a read-only preview of up to 16 KiB of source; j/k or
 Up/Down scrolls and Esc returns. The graph uses each note's bytewise-lowest
 label for its color. Use `--no-color` or a nonempty `NO_COLOR` to keep the
 label text without coloring. q and Ctrl-C restore terminal settings and

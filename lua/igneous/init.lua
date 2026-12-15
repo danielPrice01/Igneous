@@ -7,6 +7,7 @@ local defaults = {
   backend = "igneous-backend",
   cli = "igneous",
   graph_colors = true,
+  graph_open_on_enter = false,
 }
 local command = "IgneousToggle"
 local command_description = "Toggle Igneous rendering in the current Markdown buffer"
@@ -14,6 +15,7 @@ local refresh_command = "IgneousRefresh"
 local tags_command = "IgneousTags"
 local graph_command = "IgneousGraph"
 local local_graph_command = "IgneousLocalGraph"
+local graph_open_command = "IgneousGraphOpen"
 local config, autocmds, presentation, backend, tags, graph_view, last_error, registered_commands
 local attached = {}
 
@@ -51,6 +53,9 @@ local function validate(opts)
   end
   if type(options.graph_colors) ~= "boolean" then
     error("igneous.setup: graph_colors must be a boolean", 3)
+  end
+  if type(options.graph_open_on_enter) ~= "boolean" then
+    error("igneous.setup: graph_open_on_enter must be a boolean", 3)
   end
   return options
 end
@@ -149,32 +154,123 @@ local function edit_tags(request)
   end)
 end
 
-local function note_center(root, name, done)
-  -- Use on-disk spelling on filesystems that accept case variants. Neovim's
-  -- minimum runtime annotations do not list this asynchronous libuv API.
+-- The pinned runtime annotations omit this asynchronous libuv API.
+---@diagnostic disable-next-line: undefined-field
+local realpath = vim.uv.fs_realpath
+local function graph_lstat(path, callback)
   ---@diagnostic disable-next-line: undefined-field
-  local realpath = vim.uv.fs_realpath
-  realpath(root, function(_, directory)
-    if not directory then
-      vim.schedule(function()
-        done(nil, "could not resolve the working-directory workspace")
-      end)
+  return vim.uv.fs_lstat(path, callback)
+end
+
+local function pin_graph_workspace(root, done)
+  realpath(
+    root,
+    vim.schedule_wrap(function(_, directory)
+      if not directory then
+        done(nil)
+        return
+      end
+      graph_lstat(
+        directory,
+        vim.schedule_wrap(function(_, stat)
+          done(stat and stat.type == "directory" and { path = directory, stat = stat } or nil)
+        end)
+      )
+    end)
+  )
+end
+
+local function same_graph_entry(saved, current)
+  return current and saved.type == current.type and saved.dev == current.dev and saved.ino == current.ino
+end
+
+local function resolve_graph_path(root, name, done)
+  realpath(
+    name,
+    vim.schedule_wrap(function(_, file)
+      if not file then
+        done(nil, "could not resolve the note")
+        return
+      end
+      local opts = { expand_env = false }
+      local path = vim.fs.normalize(file, opts)
+      local prefix = vim.fs.normalize(root, opts):gsub("/$", "") .. "/"
+      if vim.startswith(path, prefix) then
+        done(path:sub(#prefix + 1), nil, path)
+      else
+        done(nil, "current note is outside the working-directory workspace")
+      end
+    end)
+  )
+end
+
+local function open_graph_note()
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  local row, options = api.nvim_win_get_cursor(win)[1], config
+  local workspace, path
+  if graph_view then
+    workspace, path = graph_view.selection(buf, row)
+  end
+  if not workspace or not path then
+    report_backend_error("place the cursor on a graph note or link")
+    return
+  end
+  for _, part in ipairs(vim.split(path, "/", { plain = true })) do
+    if part == "" or part == "." or part == ".." or part:find("\0", 1, true) then
+      report_backend_error("invalid workspace path in graph")
       return
     end
-    realpath(
-      name,
-      vim.schedule_wrap(function(_, file)
-        if not file then
-          done(nil, "could not resolve the current note")
+  end
+  if vim.fn.has("win32") == 1 and path:find("[:\\]") then
+    report_backend_error("invalid workspace path in graph")
+    return
+  end
+
+  local function still_selected()
+    return options == config
+      and api.nvim_get_current_win() == win
+      and api.nvim_get_current_buf() == buf
+      and api.nvim_win_get_cursor(win)[1] == row
+  end
+  local root = workspace.path
+  resolve_graph_path(root, vim.fs.joinpath(root, path), function(relative, _, filename)
+    if not still_selected() then
+      return
+    end
+    if relative ~= path or not filename then
+      report_backend_error("could not resolve the selected note in its workspace")
+      return
+    end
+    graph_lstat(
+      filename,
+      vim.schedule_wrap(function(_, stat)
+        if not still_selected() then
           return
         end
-        local opts = { expand_env = false }
-        local path = vim.fs.normalize(file, opts)
-        local prefix = vim.fs.normalize(directory, opts):gsub("/$", "") .. "/"
-        if vim.startswith(path, prefix) then
-          done(path:sub(#prefix + 1))
-        else
-          done(nil, "current note is outside the working-directory workspace")
+        if not stat or stat.type ~= "file" then
+          report_backend_error("the selected note is no longer a regular file")
+          return
+        end
+        -- Native :split opens by path. Recheck both identities immediately
+        -- before delegating, after the asynchronous path and type checks.
+        if not same_graph_entry(workspace.stat, graph_lstat(root)) then
+          report_backend_error("the graph workspace was replaced; refresh the graph")
+          return
+        end
+        local unchanged = same_graph_entry(stat, graph_lstat(filename))
+        local canonical = unchanged and realpath(filename)
+        if not canonical or vim.fs.normalize(canonical, { expand_env = false }) ~= filename then
+          report_backend_error("the selected note changed during navigation")
+          return
+        end
+        local opened = pcall(api.nvim_cmd, {
+          cmd = "split",
+          mods = { split = "belowright" },
+          args = { filename },
+          magic = { file = false, bar = false },
+        }, {})
+        if not opened then
+          report_backend_error("could not open the selected note")
         end
       end)
     )
@@ -201,51 +297,75 @@ local function show_graph(request, local_graph)
       and api.nvim_get_current_buf() == buf
       and (not name or api.nvim_buf_get_name(buf) == name)
   end
-  local function request_graph(directory, center)
+  local function request_graph(workspace, center)
     query.center = center
     backend = backend or require("igneous.backend")
-    backend.graph(options.backend, directory, query, function(graph, err)
+    backend.graph(options.backend, workspace.path, query, function(graph, err)
       if not still_current() then
         return
       end
       if err then
         report_backend_error(err)
       else
-        local _, open_error = graph_view.open(graph, mode, win, options.graph_colors, directory, center)
+        local graph_buf, open_error = graph_view.open(graph, mode, win, options.graph_colors, workspace, center)
         if open_error then
           report_backend_error(open_error)
+        elseif graph_buf and options.graph_open_on_enter then
+          api.nvim_buf_call(graph_buf, function()
+            if vim.fn.maparg("<CR>", "n") == "" then
+              vim.keymap.set("n", "<CR>", open_graph_note, {
+                buffer = graph_buf,
+                desc = "Open the selected graph note",
+                silent = true,
+              })
+            end
+          end)
         end
       end
     end, report_backend_error)
   end
 
-  if not local_graph then
-    request_graph(root)
-    return
-  end
-  local selected_root, selected_path = graph_view.selection(buf, api.nvim_win_get_cursor(win)[1])
-  if selected_root then
-    if selected_path then
-      request_graph(selected_root, selected_path)
-    else
+  local selected_workspace, selected_path
+  if local_graph then
+    selected_workspace, selected_path = graph_view.selection(buf, api.nvim_win_get_cursor(win)[1])
+    if selected_workspace and not selected_path then
       report_backend_error("place the cursor on a graph note or link")
+      return
     end
-    return
+    if not selected_workspace then
+      name = api.nvim_buf_get_name(buf)
+      if name == "" or vim.bo[buf].buftype ~= "" then
+        report_backend_error("open an indexed note or select a graph note")
+        return
+      end
+    end
   end
-  name = api.nvim_buf_get_name(buf)
-  if name == "" or vim.bo[buf].buftype ~= "" then
-    report_backend_error("open an indexed note or select a graph note")
-    return
-  end
-  note_center(root, name, function(center, err)
+  pin_graph_workspace(selected_workspace and selected_workspace.path or root, function(workspace)
     if not still_current() then
       return
     end
-    if center then
-      request_graph(root, center)
-    else
-      report_backend_error(err)
+    if not workspace then
+      report_backend_error("could not resolve the working-directory workspace")
+      return
     end
+    if selected_workspace and not same_graph_entry(selected_workspace.stat, workspace.stat) then
+      report_backend_error("the graph workspace was replaced; refresh the graph")
+      return
+    end
+    if not name then
+      request_graph(workspace, selected_path)
+      return
+    end
+    resolve_graph_path(workspace.path, name, function(center, err)
+      if not still_current() then
+        return
+      end
+      if center then
+        request_graph(workspace, center)
+      else
+        report_backend_error(err)
+      end
+    end)
   end)
 end
 
@@ -255,6 +375,7 @@ end
 ---@field backend? string|false
 ---@field cli? string|false
 ---@field graph_colors? boolean
+---@field graph_open_on_enter? boolean
 
 --- Apply editor configuration, using defaults for omitted options.
 ---@param opts? IgneousOptions
@@ -266,7 +387,14 @@ function M.setup(opts)
 
   if not config then
     local existing = api.nvim_get_commands({})
-    for _, name in ipairs({ command, refresh_command, tags_command, graph_command, local_graph_command }) do
+    for _, name in ipairs({
+      command,
+      refresh_command,
+      tags_command,
+      graph_command,
+      local_graph_command,
+      graph_open_command,
+    }) do
       if existing[name] then
         error("igneous.setup: :" .. name .. " is already defined", 2)
       end
@@ -301,6 +429,10 @@ function M.setup(opts)
     api.nvim_create_user_command(local_graph_command, function(request)
       show_graph(request, true)
     end, graph_opts)
+    api.nvim_create_user_command(graph_open_command, open_graph_note, {
+      desc = "Open the selected graph note in a split",
+      force = false,
+    })
     existing = api.nvim_get_commands({})
     registered_commands = {
       [command] = existing[command],
@@ -308,6 +440,7 @@ function M.setup(opts)
       [tags_command] = existing[tags_command],
       [graph_command] = existing[graph_command],
       [local_graph_command] = existing[local_graph_command],
+      [graph_open_command] = existing[graph_open_command],
     }
     autocmds = {
       api.nvim_create_autocmd({ "FileType", "BufEnter", "BufWinEnter" }, {

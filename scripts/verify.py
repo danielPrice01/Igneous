@@ -30,6 +30,8 @@ RUST_TESTS = {
     "C04": ("graph",),
     "C05": ("links",),
     "C06": ("links",),
+    "C08": ("graph",),
+    "C09": ("related",),
     "F01": ("cli",),
     "G04": ("cli",),
 }
@@ -178,6 +180,9 @@ def run(selector, directory, feature):
             local_workspace = directory / "local notes"
             local_workspace.mkdir()
             headless(ROOT / "tests/phase3/local_graph.lua", local_workspace, ROOT, executable)
+            navigation_workspace = directory / "graph navigation"
+            navigation_workspace.mkdir()
+            headless(ROOT / "tests/phase3/graph_navigation.lua", navigation_workspace, ROOT, executable)
             return
         headless(ROOT / "tests/phase2/backend.lua", workspace, ROOT, executable)
         live_workspace = directory / "live notes"

@@ -6,7 +6,8 @@ use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 use crossterm::terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{execute, queue};
-use igneous_core::graph::Graph;
+use igneous_core::graph::{Edge, Graph};
+use igneous_core::index::Document;
 use igneous_core::workspace::Workspace;
 
 const PREVIEW_BYTES: u16 = 16 * 1024;
@@ -63,6 +64,7 @@ impl Drop for Screen {
 #[derive(Default)]
 struct Browser {
     graph: bool,
+    grouped: bool,
     selected: usize,
     link_offset: usize,
     preview: Option<Preview>,
@@ -99,8 +101,10 @@ pub fn run(workspace: &Workspace, graph: Graph<'_>, no_color: bool) -> io::Resul
     ])?;
     let mut screen = Screen::enter()?;
     let mut browser = Browser::default();
+    let grouped: Vec<_> = graph.groups().into_values().flatten().collect();
     loop {
-        browser.draw(&mut screen.output, &graph, dimensions, use_color)?;
+        let nodes = browser.displayed_nodes(&graph, &grouped);
+        browser.draw(&mut screen.output, &graph, nodes, dimensions, use_color)?;
         loop {
             #[cfg(unix)]
             if let Some(signal) = interrupts.pending().next() {
@@ -133,7 +137,7 @@ pub fn run(workspace: &Workspace, graph: Graph<'_>, no_color: bool) -> io::Resul
                     {
                         return Ok(());
                     }
-                    browser.input(key.code, workspace, &graph);
+                    browser.input(key.code, workspace, &graph, &grouped);
                     break;
                 }
                 _ => {}
@@ -143,7 +147,25 @@ pub fn run(workspace: &Workspace, graph: Graph<'_>, no_color: bool) -> io::Resul
 }
 
 impl Browser {
-    fn input(&mut self, key: KeyCode, workspace: &Workspace, graph: &Graph<'_>) {
+    fn displayed_nodes<'a, 'b>(
+        &self,
+        graph: &'a Graph<'b>,
+        grouped: &'a [&'b Document],
+    ) -> &'a [&'b Document] {
+        if self.graph && self.grouped {
+            grouped
+        } else {
+            &graph.nodes
+        }
+    }
+
+    fn input(
+        &mut self,
+        key: KeyCode,
+        workspace: &Workspace,
+        graph: &Graph<'_>,
+        grouped: &[&Document],
+    ) {
         if let Some(preview) = &mut self.preview {
             match key {
                 KeyCode::Esc => self.preview = None,
@@ -158,19 +180,34 @@ impl Browser {
             }
             return;
         }
+        let nodes = self.displayed_nodes(graph, grouped);
+        let current = nodes.get(self.selected).copied();
         match key {
-            KeyCode::Tab => self.graph = !self.graph,
-            KeyCode::Down | KeyCode::Char('j') => self.select(1, graph.nodes.len()),
-            KeyCode::Up | KeyCode::Char('k') => self.select(-1, graph.nodes.len()),
+            KeyCode::Tab | KeyCode::Char('g') if key == KeyCode::Tab || self.graph => {
+                if key == KeyCode::Tab {
+                    self.graph = !self.graph;
+                } else {
+                    self.grouped = !self.grouped;
+                }
+                if let Some(note) = current {
+                    let ordered = self.displayed_nodes(graph, grouped);
+                    self.selected = ordered
+                        .iter()
+                        .position(|item| item.path == note.path)
+                        .unwrap_or(0);
+                }
+            }
+            KeyCode::Down | KeyCode::Char('j') => self.select(1, nodes.len()),
+            KeyCode::Up | KeyCode::Char('k') => self.select(-1, nodes.len()),
             KeyCode::Left | KeyCode::Char('h') if self.graph => {
                 self.link_offset = self.link_offset.saturating_sub(1);
             }
             KeyCode::Right | KeyCode::Char('l') if self.graph => {
                 self.link_offset =
-                    (self.link_offset + 1).min(self.outgoing(graph).len().saturating_sub(1));
+                    (self.link_offset + 1).min(outgoing(graph, current).len().saturating_sub(1));
             }
             KeyCode::Enter => {
-                if let Some(note) = graph.nodes.get(self.selected) {
+                if let Some(note) = current {
                     self.preview = Some(Preview::open(workspace, &note.path));
                 }
             }
@@ -186,20 +223,11 @@ impl Browser {
         self.link_offset = 0;
     }
 
-    fn outgoing<'a, 'b>(&self, graph: &'a Graph<'b>) -> &'a [igneous_core::graph::Edge<'b>] {
-        let Some(note) = graph.nodes.get(self.selected) else {
-            return &[];
-        };
-        let path = note.path.as_str();
-        let start = graph.edges.partition_point(|edge| edge.from < path);
-        let end = graph.edges.partition_point(|edge| edge.from <= path);
-        &graph.edges[start..end]
-    }
-
     fn draw(
         &self,
         output: &mut Stdout,
         graph: &Graph<'_>,
+        nodes: &[&Document],
         size: (u16, u16),
         use_color: bool,
     ) -> io::Result<()> {
@@ -211,7 +239,7 @@ impl Browser {
         }
 
         if let Some(preview) = &self.preview {
-            let path = &graph.nodes[self.selected].path;
+            let path = &nodes[self.selected].path;
             row(output, width, 0, &format!("Preview: {path}"), None)?;
             for (line, text) in (1..height - 1).zip(preview.source.lines().skip(preview.offset)) {
                 row(output, width, line, text, None)?;
@@ -228,12 +256,17 @@ impl Browser {
 
         let title = if self.graph {
             format!(
-                "Graph ({} notes, {} links)",
-                graph.nodes.len(),
+                "{} ({} notes, {} links)",
+                if self.grouped {
+                    "Graph by label"
+                } else {
+                    "Graph"
+                },
+                nodes.len(),
                 graph.edges.len()
             )
         } else {
-            format!("Documents ({})", graph.nodes.len())
+            format!("Documents ({})", nodes.len())
         };
         row(output, width, 0, &title, None)?;
         let visible_notes = if self.graph {
@@ -242,11 +275,10 @@ impl Browser {
             height - 2
         };
         let first = self.selected.saturating_sub(usize::from(visible_notes - 1));
-        if graph.nodes.is_empty() {
+        if nodes.is_empty() {
             row(output, width, 1, "(no notes)", None)?;
         }
-        for (index, note) in graph
-            .nodes
+        for (index, note) in nodes
             .iter()
             .enumerate()
             .skip(first)
@@ -255,7 +287,7 @@ impl Browser {
             let marker = if index == self.selected { '>' } else { ' ' };
             let mut text = format!("{marker} {}", note.path);
             let color = if self.graph {
-                note.tags.first().map(|label| {
+                note.primary_label().map(|label| {
                     text.push_str(&format!(" [{label}]"));
                     label_color(label)
                 })
@@ -270,7 +302,7 @@ impl Browser {
         }
 
         let footer = if self.graph {
-            let links = self.outgoing(graph);
+            let links = outgoing(graph, nodes.get(self.selected).copied());
             let heading = format!("Outgoing links ({})", links.len());
             row(output, width, visible_notes + 1, &heading, None)?;
             for (line, edge) in
@@ -278,13 +310,23 @@ impl Browser {
             {
                 row(output, width, line, &format!("  -> {}", edge.to), None)?;
             }
-            "Tab list  Enter preview  j/k notes  h/l links  q quit"
+            "Tab list  g group  Enter preview  j/k notes  h/l links  q quit"
         } else {
             "Tab graph  Enter preview  j/k notes  q quit"
         };
         row(output, width, height - 1, footer, None)?;
         output.flush()
     }
+}
+
+fn outgoing<'a, 'b>(graph: &'a Graph<'b>, note: Option<&Document>) -> &'a [Edge<'b>] {
+    let Some(note) = note else {
+        return &[];
+    };
+    let path = note.path.as_str();
+    let start = graph.edges.partition_point(|edge| edge.from < path);
+    let end = graph.edges.partition_point(|edge| edge.from <= path);
+    &graph.edges[start..end]
 }
 
 fn label_color(label: &str) -> Color {

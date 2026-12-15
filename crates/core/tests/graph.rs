@@ -63,6 +63,21 @@ fn filters_keep_only_matching_nodes_and_edges_between_them() {
         .map(|node| node.path.as_str())
         .collect();
     assert_eq!(paths, ["a.md", "c.md", "e.md"]);
+    let groups: Vec<_> = filtered
+        .groups()
+        .into_iter()
+        .map(|(label, notes)| {
+            let paths: Vec<_> = notes.iter().map(|note| note.path.as_str()).collect();
+            (label, paths)
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            (Some("architecture"), vec!["c.md"]),
+            (Some("paper"), vec!["a.md", "e.md"]),
+        ]
+    );
     assert_eq!(
         filtered.edges,
         [
@@ -89,6 +104,7 @@ fn filters_keep_only_matching_nodes_and_edges_between_them() {
         },
     );
     assert!(none.nodes.is_empty() && none.edges.is_empty());
+    assert!(none.groups().is_empty());
     let cleared = Graph::filtered(&index, Filter::default());
     assert_eq!(cleared.nodes.len(), 6);
     assert_eq!(cleared.edges, Graph::from_index(&index).edges);
@@ -101,11 +117,68 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn groups_by_exact_primary_label_and_sorts_members_without_reordering_the_graph() {
+    let fixture = Fixture::new();
+    for (name, source) in [
+        ("風.md", "---\ntags: [systems, Systems]\n---\n# Isolated"),
+        ("z.md", "---\ntags: [風]\n---\n# Unicode label"),
+        (
+            "a.md",
+            "---\ntags: [systems, Systems, Systems]\n---\n[b](b.md)",
+        ),
+        ("b.md", "# Untagged\n\n[a](a.md)"),
+        ("c.md", "---\ntags: [systems]\n---\n# Lowercase label"),
+    ] {
+        fs::write(fixture.0.join(name), source).unwrap();
+    }
+    let index = fixture.index();
+    let mut graph = Graph::from_index(&index);
+    assert_eq!(graph.nodes[0].primary_label(), Some("Systems"));
+    assert_eq!(graph.nodes[1].primary_label(), None);
+
+    graph.nodes.reverse();
+    graph.edges.reverse();
+    let reordered_nodes = graph.nodes.clone();
+    let groups: Vec<_> = graph
+        .groups()
+        .into_iter()
+        .map(|(label, notes)| {
+            let paths: Vec<_> = notes.iter().map(|note| note.path.as_str()).collect();
+            (label, paths)
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            (None, vec!["b.md"]),
+            (Some("Systems"), vec!["a.md", "風.md"]),
+            (Some("systems"), vec!["c.md"]),
+            (Some("風"), vec!["z.md"]),
+        ]
+    );
+    assert_eq!(graph.nodes, reordered_nodes);
+    assert_eq!(
+        graph.edges,
+        [
+            Edge {
+                from: "b.md",
+                to: "a.md",
+            },
+            Edge {
+                from: "a.md",
+                to: "b.md",
+            },
+        ]
+    );
+}
+
+#[test]
 fn builds_an_empty_graph_from_an_empty_workspace() {
     let index = Fixture::new().index();
     let graph = Graph::from_index(&index);
     assert!(graph.nodes.is_empty());
     assert!(graph.edges.is_empty());
+    assert!(graph.groups().is_empty());
 }
 
 #[test]

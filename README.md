@@ -27,6 +27,9 @@ in a read-only split; use `:IgneousGraph ascii` for ASCII arrows and an
 optional JSON object to filter by labels.
 Use `:IgneousLocalGraph` for the current note or selected graph row and its
 one-hop neighbors.
+Use `:IgneousGraphOpen` on a graph note or link row to open the note.
+Set `graph_open_on_enter = true` to also bind Enter in new graph buffers
+when it is unmapped. Close the note split to return to the graph.
 
 For standalone browsing, run `igneous --workspace notes tui`. Press Tab for
 the graph, Enter to preview a note, Esc to return and q to quit.

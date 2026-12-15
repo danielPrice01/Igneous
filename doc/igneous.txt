@@ -30,6 +30,7 @@ Configuration is optional. To apply the defaults explicitly: >lua
       backend = "igneous-backend",
       cli = "igneous",
       graph_colors = true,
+      graph_open_on_enter = false,
     })
 <
 `enabled` is a boolean. Set it to `false` to disable rendering everywhere.
@@ -102,6 +103,17 @@ COMMANDS                                                    *igneous-commands*
                         Edges among neighbors are included. The center must
                         pass the filters. Requires local graph support in
                         the backend. Close with `:close`.
+
+                                                             *:IgneousGraphOpen*
+:IgneousGraphOpen       Open the selected note from a graph note or link row
+                        in a new split. Close the note split with `:close`
+                        to return to the graph and its cursor.
+                        `graph_open_on_enter = true` binds <Enter> in new
+                        graph buffers unless it is already mapped in Normal
+                        mode. Leave this off to let later mappings take effect.
+                        The note and workspace are checked before the native
+                        open. An external replacement between the last check
+                        and Neovim's file open is still possible.
 
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.

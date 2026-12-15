@@ -56,7 +56,7 @@ class ContractExamples(unittest.TestCase):
         self.assertIn("list", commands)
         self.assertIn("tui", commands)
         expected = ["igneous --version", "igneous --help", "igneous COMMAND --help"]
-        arguments = {"inspect": " PATH", "validate": " [PATH]", "search": " QUERY",
+        arguments = {"inspect": " PATH", "related": " PATH", "validate": " [PATH]", "search": " QUERY",
                      "grep": " TEXT", "tui": " [FILTER ...] [--no-color]"}
         for command in commands:
             prefix = "igneous [--workspace DIR]"

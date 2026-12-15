@@ -155,6 +155,10 @@ def check_browsing(binary, workspace):
         # Match the outgoing edge to its target without depending on screen rows.
         edge = rb"->[^\r\n]*" + re.escape(TARGET)
         terminal.expect("graph", b"Graph", after=terminal.send(b"\t"), pattern=edge)
+        grouped = rb"  " + re.escape(TARGET) + rb" \[archived\]> " + re.escape(SOURCE) + rb" \[paper\]"
+        terminal.expect("grouped graph preserves selection and edge", b"Graph by label",
+                        after=terminal.send(b"g"), pattern=grouped + rb".*" + edge)
+        terminal.expect("ungrouped graph", b"Graph (", after=terminal.send(b"g"), pattern=edge)
         terminal.expect("source preview", b"Preview:", SOURCE_LINE, after=terminal.send(b"\r"))
         # Read until the next frame: a lone Escape may need the TUI's input timeout.
         terminal.expect("return to graph", b"Graph", after=terminal.send(b"\x1b"), pattern=edge)
