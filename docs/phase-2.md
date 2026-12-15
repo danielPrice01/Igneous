@@ -119,5 +119,14 @@ replacement for both updates.
 The tag save guard rejects a file that is already stale when `BufWritePre`
 runs. An independent probe reproduced a later write hook replacing the
 file after that check, which the editor's native save can still overwrite.
-This is a remaining acceptance decision, not a guarantee of atomic
-compare-and-write. See [the metadata contract](metadata.md).
+The owner approved retaining native `:write` with this limitation. It does
+not guarantee atomic compare-and-write. See [the metadata contract](metadata.md).
+
+Hosted run [49473244154](https://github.com/danielPrice01/Igneous/actions/runs/49473244154)
+verified `e5899b02c62127dc4f5b7a60871af9054e63892d`: both Ubuntu and macOS
+lanes passed. Windows current exposed that setting the file format after
+opening an empty buffer makes it modified; the test now selects its default
+before opening the fixture. Windows minimum lost an embedded Neovim channel
+and then failed to start Cargo with `0xC0000142` (DLL initialization failure).
+The attached-UI fixture now asks children to exit cleanly, with the
+existing forced stop as a fallback.

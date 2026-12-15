@@ -145,6 +145,9 @@ Put it on `PATH`, set `backend` to the executable path, or set `backend = false`
 to disable refresh. Tag editing uses the `igneous` executable on `PATH`; set
 `cli` to its path or `false` to disable tag edits. Teardown stops the live
 index and pending tag edits and removes Igneous's commands.
+On native `:write`, the tag edit checks for stale content before saving.
+That check and the write are separate: a later hook or external process
+can still change the file between them.
 
 Phase 1 checks cover stock Neovim and isolated fixtures for the owner's pinned plugin revisions. The tests use controlled configurations rather than loading the owner's live configuration.
 

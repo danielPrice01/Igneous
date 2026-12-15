@@ -136,3 +136,17 @@ fn inserts_tags_next_to_an_explicit_yaml_key() {
         "---\n?\n  title\n: Paper\ntags: [\"new\"]\n---\nBody"
     );
 }
+
+#[test]
+fn inserts_tags_before_a_yaml_document_end_marker() {
+    let source = "---\r\ntitle: Paper\r\n... # keep marker\r\n# keep comment\r\n---\r\nBody";
+    let edit = igneous_core::labels::edit(source, &["new".into()])
+        .unwrap()
+        .unwrap();
+    let mut actual = source.to_owned();
+    actual.replace_range(edit.range, &edit.replacement);
+    assert_eq!(
+        actual,
+        source.replace("... # keep", "tags: [\"new\"]\r\n... # keep")
+    );
+}

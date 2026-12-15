@@ -386,8 +386,11 @@ local function run(path, order, ui, baseline_cells, foreign_markers)
     end
     return { normal_cells, marker_cells }
   end, debug.traceback)
-  vim.fn.jobstop(channel)
-  vim.fn.jobwait({ channel }, 2000)
+  pcall(vim.rpcnotify, channel, "nvim_command", "qa!")
+  if vim.fn.jobwait({ channel }, 2000)[1] == -1 then
+    vim.fn.jobstop(channel)
+    vim.fn.jobwait({ channel }, 2000)
+  end
   if not ok then
     error(order .. ": " .. cells, 0)
   end

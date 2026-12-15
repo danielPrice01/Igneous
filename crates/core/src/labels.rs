@@ -136,10 +136,8 @@ fn insert_list(
         let spaces = prefix.len() - prefix.trim_start_matches(' ').len();
         &prefix[..spaces]
     });
-    (
-        header.len()..header.len(),
-        format!("{indent}tags: {flow}{newline}"),
-    )
+    let point = layout.document_end.unwrap_or(header.len());
+    (point..point, format!("{indent}tags: {flow}{newline}"))
 }
 
 fn replace_list(

@@ -52,6 +52,7 @@ pub(crate) fn extract_header(source: &[u8]) -> Result<Option<&str>, Diagnostic> 
 pub(crate) struct Layout {
     pub root: Option<usize>,
     pub first_key: Option<usize>,
+    pub document_end: Option<usize>,
     pub tags: Option<Range<usize>>,
 }
 
@@ -83,6 +84,10 @@ pub(crate) fn parse_header(header: &str) -> Result<(Metadata, Layout), Diagnosti
     if end != Event::DocumentEnd {
         return Err(reader.error(mark, "invalid_yaml", "expected end of YAML document"));
     }
+    let end_offset = reader.offset(mark);
+    let document_end = header[end_offset..]
+        .starts_with("...")
+        .then_some(end_offset);
     let (end, mark) = reader.next()?;
     if end != Event::StreamEnd {
         return Err(reader.error(mark, "invalid_yaml", "only one YAML document is allowed"));
@@ -90,6 +95,7 @@ pub(crate) fn parse_header(header: &str) -> Result<(Metadata, Layout), Diagnosti
     let layout = Layout {
         root: Some(root_start),
         first_key: reader.first_key.map(|mark| reader.offset(mark)),
+        document_end,
         tags: reader
             .tags
             .map(|(start, end)| reader.offset(start)..reader.offset(end)),

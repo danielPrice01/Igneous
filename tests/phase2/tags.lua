@@ -1,5 +1,8 @@
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h")
 vim.opt.runtimepath:prepend(root)
+-- Empty and BOM-only files have no detected newline style. Set the fixture's
+-- default before opening them so setting the local format cannot dirty them.
+vim.opt.fileformats = { "unix", "dos" }
 
 local api = vim.api
 local executable = assert(arg[1], "pass the built igneous executable")
@@ -98,13 +101,11 @@ local function test()
   assert(read() == '---\r\ntags: ["label"]\r\n---\r\nSaved prior edit\r\n---\r\nMore\r\n')
 
   open("")
-  vim.bo.fileformat = "unix"
   edit('["first"]', true)
   vim.cmd.write()
   assert(read() == '---\ntags: ["first"]\n---\n', vim.inspect(read()))
 
   open(bom)
-  vim.bo.fileformat = "unix"
   edit('["first"]', true)
   vim.cmd.write()
   assert(read() == bom .. '---\ntags: ["first"]\n---\n', vim.inspect(read()))
