@@ -130,6 +130,23 @@ COMMANDS                                                    *igneous-commands*
                         edit can race the last filesystem check. No default
                         mapping is installed.
 
+                                                          *:IgneousCompleteLink*
+:IgneousCompleteLink    In Insert mode, open the native completion menu after
+                        `[[` or after a Markdown link's `[text](`. Type a
+                        partial title or path first to narrow the results.
+                        The source file must already exist in the current
+                        workspace; unsaved edits to its text are allowed.
+                        Requires the Markdown and Markdown inline parsers.
+                        Completion skips code examples and buffers above
+                        2,000 lines or 64 KiB.
+                        Suggestions insert only the destination. Complete
+                        the closing syntax yourself, or keep existing
+                        closing syntax. Heading completion is unavailable.
+                        Existing completion functions and menus are kept.
+                        There is no default mapping. To opt in: >lua
+                          vim.keymap.set("i", "<F8>", "<Cmd>IgneousCompleteLink<CR>")
+<
+
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.
 

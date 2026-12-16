@@ -9,6 +9,7 @@ use std::sync::{
 use std::time::Duration;
 
 use igneous_core::{
+    completion::document_links,
     graph::Graph,
     index::Index,
     labels::Filter,
@@ -30,11 +31,16 @@ enum Event {
     Scanned(io::Result<Arc<Index>>),
     Watched(io::Result<Watcher>, Vec<String>),
     LinkResolved(io::Result<CursorLink>),
+    LinksCompleted(io::Result<Option<Value>>),
 }
 
 enum Work {
     Refresh,
     Watch(Vec<String>),
+    CompleteLink {
+        source: String,
+        query: String,
+    },
     FollowLink {
         source: String,
         line: usize,
@@ -83,6 +89,7 @@ fn run() -> io::Result<()> {
             Event::Scanned(result) => session.publish(result)?,
             Event::Watched(result, paths) => session.publish_watch(result, &paths)?,
             Event::LinkResolved(result) => session.publish_link(result)?,
+            Event::LinksCompleted(result) => session.publish_completions(result)?,
         }
     }
     Ok(())
@@ -169,6 +176,10 @@ impl<W: Write> Session<W> {
                 self.error(Some(id), -32602, "expected empty params")?;
             }
             "workspace/graph" => self.graph(id, params)?,
+            "workspace/completeLink" => match link_completion(params) {
+                Some(work) => self.enqueue(id, work)?,
+                None => self.error(Some(id), -32602, "expected a source path and string query")?,
+            },
             "workspace/followLink" => match follow_link(params) {
                 Some(work) => self.enqueue(id, work)?,
                 None => self.error(
@@ -243,7 +254,7 @@ impl<W: Write> Session<W> {
             id,
             json!({
                 "version":1,
-                "methods":["shutdown","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
+                "methods":["shutdown","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
                 "capabilities":{"graph_labels":true,"graph_center":true}
             }),
         )?;
@@ -370,6 +381,9 @@ impl<W: Write> Session<W> {
                         } => {
                             Event::LinkResolved(links::at_cursor(&workspace, &source, line, column))
                         }
+                        Work::CompleteLink { source, query } => {
+                            Event::LinksCompleted(complete_link(&workspace, &source, &query))
+                        }
                     };
                     let _ = send.send(event);
                 }) {
@@ -442,6 +456,19 @@ impl<W: Write> Session<W> {
                         "target_text":target_text
                     }),
                 )?,
+                Err(error) => self.error(Some(id), -32003, &error.to_string())?,
+            }
+        }
+        self.start_next()
+    }
+
+    fn publish_completions(&mut self, result: io::Result<Option<Value>>) -> io::Result<()> {
+        if let Some(Some(id)) = self.active.take() {
+            match result {
+                Ok(Some(result)) => self.result(id, result)?,
+                Ok(None) => {
+                    self.error(Some(id), -32006, "source is not an indexed workspace note")?
+                }
                 Err(error) => self.error(Some(id), -32003, &error.to_string())?,
             }
         }
@@ -524,6 +551,24 @@ fn check_refresh_reads(index: Arc<Index>) -> io::Result<Arc<Index>> {
     Ok(index)
 }
 
+fn complete_link(workspace: &Workspace, source: &str, query: &str) -> io::Result<Option<Value>> {
+    let index = Index::build(workspace, &[])?;
+    Ok(document_links(&index, source, query).map(|matches| {
+        let items: Vec<_> = matches
+            .into_iter()
+            .map(|suggestion| {
+                let title: String = suggestion.document.title.chars().take(160).collect();
+                json!({
+                    "path":suggestion.document.path,
+                    "title":title,
+                    "destination":suggestion.destination
+                })
+            })
+            .collect();
+        json!({"items":items})
+    }))
+}
+
 fn graph_labels(value: Option<&Value>) -> Option<Vec<&str>> {
     let Some(value) = value else {
         return Some(Vec::new());
@@ -568,10 +613,7 @@ fn follow_link(params: &serde_json::Map<String, Value>) -> Option<Work> {
     if params.len() != 3 {
         return None;
     }
-    let source = params.get("source")?.as_str()?;
-    if source.is_empty() || source.len() > MAX_PATH_BYTES || source.contains('\0') {
-        return None;
-    }
+    let source = source_path(params)?;
     let line = usize::try_from(params.get("line")?.as_u64()?).ok()?;
     let column = usize::try_from(params.get("column")?.as_u64()?).ok()?;
     (line > 0).then(|| Work::FollowLink {
@@ -579,6 +621,25 @@ fn follow_link(params: &serde_json::Map<String, Value>) -> Option<Work> {
         line,
         column,
     })
+}
+
+fn link_completion(params: &serde_json::Map<String, Value>) -> Option<Work> {
+    if params.len() != 2 {
+        return None;
+    }
+    let source = source_path(params)?;
+    let query = params.get("query")?.as_str()?;
+    (query.len() <= MAX_PATH_BYTES).then(|| Work::CompleteLink {
+        source: source.into(),
+        query: query.into(),
+    })
+}
+
+fn source_path(params: &serde_json::Map<String, Value>) -> Option<&str> {
+    params
+        .get("source")?
+        .as_str()
+        .filter(|path| !path.is_empty() && path.len() <= MAX_PATH_BYTES && !path.contains('\0'))
 }
 
 #[cfg(test)]

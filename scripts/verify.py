@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags", "graph", "follow", "tui")
+CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags", "graph", "follow", "completion", "tui")
 OWNER_TESTS = {
     "navigation": "owner_navigation.lua",
     "editing": "owner_editing.lua",
@@ -36,6 +36,7 @@ RUST_TESTS = {
     "D02": ("grep",),
     "D03": ("labels",),
     "D04": ("query",),
+    "D05": ("links",),
     "D07": ("links",),
     "F01": ("cli",),
     "G04": ("cli",),
@@ -88,6 +89,19 @@ def nvim_environment(directory):
 def headless(test, directory, *arguments, env=None):
     check("nvim", "--headless", "-u", "NONE", "-i", "NONE", "-n", "--noplugin",
           "-l", test, *arguments, cwd=directory, env=env or nvim_environment(directory))
+
+
+def headless_insert(test, directory, *arguments):
+    env = nvim_environment(directory)
+    env["IGNEOUS_TEST_ARGS"] = json.dumps([str(arg) for arg in arguments])
+    env["IGNEOUS_TEST_SCRIPT"] = str(test)
+    # Startup -l can exit without returning from a synchronous feedkeys()
+    # Insert session on EOF. Execute in command-line mode and report errors.
+    check("nvim", "--headless", "-u", "NONE", "-i", "NONE", "-n", "--noplugin",
+          "-c", "lua arg = vim.json.decode(vim.env.IGNEOUS_TEST_ARGS); "
+          "local ok, err = xpcall(dofile, debug.traceback, vim.env.IGNEOUS_TEST_SCRIPT); "
+          "if not ok then io.stderr:write(err .. '\\n'); vim.cmd('cquit') end",
+          "-c", "qa!", cwd=directory, env=env)
 
 
 def build_backend(directory):
@@ -171,7 +185,7 @@ def run(selector, directory, feature):
     elif selector == "nvim":
         version("nvim", r"NVIM v(\d+\.\d+\.\d+).*", (0, 10, 0), os.getenv("VERIFY_NVIM"))
         headless(ROOT / "tests/probes/nvim.lua", directory)
-    elif selector in ("backend", "parity", "graph", "follow"):
+    elif selector in ("backend", "parity", "graph", "follow", "completion"):
         executable, env = build_backend(directory)
         if selector == "parity":
             env["IGNEOUS_TEST_BACKEND"] = str(executable)
@@ -181,6 +195,9 @@ def run(selector, directory, feature):
         workspace.mkdir()
         if selector == "follow":
             headless(ROOT / "tests/phase4/follow_link.lua", workspace, ROOT, executable)
+            return
+        if selector == "completion":
+            headless_insert(ROOT / "tests/phase4/complete_link.lua", workspace, ROOT, executable)
             return
         if selector == "graph":
             headless(ROOT / "tests/phase3/graph.lua", workspace, ROOT, executable)
@@ -228,6 +245,8 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "watch::", env=env)
             if feature == "D07":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "follow_link", env=env)
+            if feature == "D05":
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "complete_link", env=env)
             search_test = {
                 "D01": "fuzzy_search_",
                 "D02": "full_text_grep_",

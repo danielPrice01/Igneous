@@ -104,7 +104,7 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
             "id":1,
             "result":{
                 "version":1,
-                "methods":["shutdown","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
+                "methods":["shutdown","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
                 "capabilities":{"graph_labels":true,"graph_center":true}
             }
         })
@@ -129,6 +129,47 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
         backend.replies.recv_timeout(Duration::from_secs(5)),
         Err(mpsc::RecvTimeoutError::Disconnected)
     ));
+}
+
+#[test]
+fn complete_link_uses_current_notes_and_returns_escaped_destinations() {
+    let mut backend = Backend::start();
+    backend.send(backend.init(&[1]));
+    assert!(backend.reply()["result"]["methods"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("workspace/completeLink")));
+    fs::write(backend.root.join("source.md"), "# Source").unwrap();
+    fs::write(
+        backend.root.join("target # %.md"),
+        "---\ntitle: Needle\n---\n",
+    )
+    .unwrap();
+    let call = |backend: &mut Backend, id, source, query| {
+        backend.call(
+            id,
+            "workspace/completeLink",
+            json!({"source":source,"query":query}),
+        )
+    };
+    assert_eq!(call(&mut backend, 2, "", "")["error"]["code"], -32602);
+    assert_eq!(
+        call(&mut backend, 3, "missing.md", "")["error"]["code"],
+        -32006
+    );
+    assert_eq!(
+        call(&mut backend, 4, "source.md", "needle")["result"],
+        json!({"items":[{
+            "path":"target # %.md",
+            "title":"Needle",
+            "destination":"./target%20%23%20%25.md"
+        }]})
+    );
+    fs::remove_file(backend.root.join("target # %.md")).unwrap();
+    assert_eq!(
+        call(&mut backend, 5, "source.md", "needle")["result"],
+        json!({"items":[]})
+    );
 }
 
 #[test]

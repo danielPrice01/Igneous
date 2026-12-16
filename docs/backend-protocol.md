@@ -17,7 +17,7 @@ Example transcript, one frame per line, alternating client and server:
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"versions":[1],"root":"/notes"}}
-{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"]}}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"]}}
 {"jsonrpc":"2.0","id":2,"method":"workspace/refresh","params":{}}
 {"jsonrpc":"2.0","id":2,"result":{"documents":12}}
 {"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}
@@ -86,6 +86,18 @@ positions, including any BOM and line endings. If they cannot fit the
 response frame, return `-32005`; do not return unchecked positions.
 Unreadable notes and notes with unsupported encodings or mixed line endings
 return `-32003`. Source and checked target text must use uniform LF or CRLF.
+
+`workspace/completeLink`, when advertised, accepts
+`{"source":"relative/note.md","query":"partial title or path"}`. Both values
+are strings of at most 4,096 UTF-8 bytes, and the source must be nonempty.
+Invalid parameters return `-32602`; an unindexed source returns `-32006`.
+The worker scans current workspace membership and returns
+`{items:[{path,title,destination},...]}` with at most 64 indexed notes.
+Display titles are capped at 160 Unicode characters.
+An empty query orders candidates by path; a nonempty query uses fuzzy
+title/path ranking. `destination` is an explicit, percent-escaped
+source-relative path for use in a Markdown or wiki link. No match returns
+an empty list. The call does not change the live workspace snapshot.
 
 `shutdown` stops acceptance of work, cancels outstanding requests, sends their terminal replies before its own reply, flushes and exits. On stdin EOF terminate without waiting for more data. On disconnect, the client fails pending requests, discards partial frames and never matches an old reply against a restarted child.
 

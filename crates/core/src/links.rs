@@ -499,7 +499,7 @@ fn destination(source: &str, reference: &Reference) -> Result<Option<Destination
     }))
 }
 
-fn percent_decode(text: &str) -> Result<String, Problem> {
+pub(crate) fn percent_decode(text: &str) -> Result<String, Problem> {
     let mut bytes = text.bytes();
     let mut result = Vec::with_capacity(text.len());
     while let Some(byte) = bytes.next() {

@@ -1,4 +1,5 @@
 use igneous_core::{
+    completion::document_links,
     index::Index,
     links::{self, CursorLink, Problem, Target},
     workspace::Workspace,
@@ -102,6 +103,59 @@ fn follows_multiline_link_spans_and_resolves_against_current_membership() {
     assert_eq!(at(6, 0), CursorLink::Unresolved(Problem::EscapesWorkspace));
     fs::remove_file(fixture.0.join("deep/leaf.md")).unwrap();
     assert_eq!(at(2, 0), CursorLink::Unresolved(Problem::MissingNote));
+}
+
+#[test]
+fn completes_unambiguous_relative_destinations_in_fuzzy_order() {
+    let fixture = Fixture::new(&[
+        ("source/current.md", "# Current"),
+        ("source/target # % [x].md", "---\ntitle: Needle\n---\n"),
+        ("one/leaf.md", "# First"),
+        ("two/leaf.md", "# Second"),
+    ]);
+    let index = fixture.index();
+    let source = "source/current.md";
+    let ranked = document_links(&index, source, "needle").unwrap();
+    assert_eq!(ranked.len(), 1);
+    assert_eq!(ranked[0].document.path, "source/target # % [x].md");
+    assert_eq!(ranked[0].destination, "./target%20%23%20%25%20%5Bx%5D.md");
+    let duplicate_names = document_links(&index, source, "leaf").unwrap();
+    assert_eq!(
+        duplicate_names
+            .iter()
+            .map(|item| item.destination.as_str())
+            .collect::<Vec<_>>(),
+        ["../one/leaf.md", "../two/leaf.md"]
+    );
+    for suggestion in ranked.into_iter().chain(duplicate_names) {
+        fs::write(
+            fixture.0.join(source),
+            format!("[target]({0})\n[[{0}]]", suggestion.destination),
+        )
+        .unwrap();
+        let refreshed = fixture.index();
+        let links = refreshed.links().outgoing(source);
+        assert_eq!(links.len(), 2);
+        assert!(links
+            .iter()
+            .all(|link| { link.target.as_ref().unwrap().path == suggestion.document.path }));
+    }
+    assert!(document_links(&index, "missing.md", "").is_none());
+    assert!(document_links(&index, source, "nothing")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn bounds_empty_completion_in_bytewise_path_order() {
+    let paths: Vec<_> = (0..80).map(|n| format!("note-{n:02}.md")).collect();
+    let notes: Vec<_> = paths.iter().map(|path| (path.as_str(), "# Note")).collect();
+    let fixture = Fixture::new(&notes);
+    let index = fixture.index();
+    let items = document_links(&index, "note-79.md", "").unwrap();
+    assert_eq!(items.len(), 64);
+    assert_eq!(items[0].destination, "./note-00.md");
+    assert_eq!(items[63].destination, "./note-63.md");
 }
 
 impl Drop for Fixture {

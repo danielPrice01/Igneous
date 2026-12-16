@@ -212,6 +212,7 @@ Buffers above 2,000 lines or 64 KiB of buffer text stay in source view.
 | `:IgneousLocalGraph [MODE] [FILTERS_JSON]` | Open the current indexed note, or the note on the cursor's graph row, with its incoming and outgoing one-hop neighbors and their explicit links. Uses the same modes and filters as `:IgneousGraph`. The center must match the filters. Requires a backend with local graph support. |
 | `:IgneousGraphOpen` | Open the note on the cursor's graph note or link row in a split; `:close` returns to the graph. Opt in with `graph_open_on_enter = true` to use Enter in new graph buffers where Enter is unmapped. |
 | `:IgneousFollowLink` | Follow the local Markdown or supported wiki link under the cursor, including its heading, in the current window. Requires a compatible backend and a saved UTF-8 note with LF or CRLF in the working-directory workspace. Use `:IgneousRefresh` first if another workspace is being watched. Ambiguous links, stale or modified position buffers, and texts exceeding the backend reply limit are rejected. Installs no mapping. |
+| `:IgneousCompleteLink` | In Insert mode, suggest local note destinations after `[[` or `[text](` using the native completion menu. Requires a compatible backend, the Markdown parsers, and an existing source note in a buffer of at most 2,000 lines and 64 KiB; unsaved edits are allowed. Skips code examples and inserts the destination only. Heading completion is unavailable. You can bind it with `vim.keymap.set("i", "<F8>", "<Cmd>IgneousCompleteLink<CR>")`; Igneous leaves existing completion settings and mappings in place. |
 | `:IgneousTags JSON_ARRAY` | Replace the current note's tags with a JSON array of exact strings, e.g. `:IgneousTags ["systems/io", "to read"]`. `[]` clears tags. The change is one undo step in the buffer and requires `:write` to save. Start from a saved, unchanged regular UTF-8 note with LF or CRLF (up to 8 MiB). Malformed metadata and replacements that would discard comments are refused. If the file changes on disk before saving, reload and apply the edit again. |
 | `:checkhealth igneous` | Check the Neovim version requirement, whether the parsers can load, lifecycle status and the latest reported Igneous error, if any. Does not start rendering. |
 | `:help igneous-setup`, `:help igneous-commands`, `:help :IgneousToggle`, `:help igneous-teardown` | Open the included Neovim help for setup, commands, the toggle and teardown. |
@@ -238,8 +239,9 @@ Use `enabled = false` to disable rendering everywhere. `filetypes` is a list of 
 
 Build the optional backend with `cargo build --locked -p igneous-backend`.
 Put it on `PATH`, set `backend` to the executable path, or set `backend = false`
-to disable refresh and graphs. Tag editing uses the `igneous` executable on `PATH`; set
-`cli` to its path or `false` to disable tag edits. Teardown stops the live
+to disable refresh, graphs, and link navigation and completion. Tag editing
+uses the `igneous` executable on `PATH`; set `cli` to its path or `false` to
+disable tag edits. Teardown stops the live
 index and pending tag edits and removes Igneous's commands.
 On native `:write`, the tag edit checks for stale content before saving.
 That check and the write are separate: a later hook or external process

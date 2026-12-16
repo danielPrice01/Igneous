@@ -17,8 +17,10 @@ local graph_command = "IgneousGraph"
 local local_graph_command = "IgneousLocalGraph"
 local graph_open_command = "IgneousGraphOpen"
 local follow_command = "IgneousFollowLink"
+local complete_command = "IgneousCompleteLink"
 local config, autocmds, presentation, backend, tags, graph_view, last_error, registered_commands
 local attached = {}
+local insert_session = 0
 
 local function record_error(err)
   last_error = tostring(err)
@@ -289,6 +291,28 @@ local function open_graph_note()
   end)
 end
 
+local function source_workspace(name, current, done)
+  pin_graph_workspace(vim.fn.getcwd(), function(workspace)
+    if not current() then
+      return
+    end
+    if not workspace then
+      report_backend_error("could not resolve the working-directory workspace")
+      return
+    end
+    resolve_graph_path(workspace.path, name, function(relative, err, source)
+      if not current() then
+        return
+      end
+      if relative then
+        done(workspace, relative, source)
+      else
+        report_backend_error(err)
+      end
+    end)
+  end)
+end
+
 local function follow_link()
   local options = config
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
@@ -315,51 +339,97 @@ local function follow_link()
       and not vim.bo[buf].modified
       and vim.deep_equal(api.nvim_win_get_cursor(win), cursor)
   end
-  pin_graph_workspace(vim.fn.getcwd(), function(workspace)
-    if not still_selected() then
-      return
-    end
-    if not workspace then
-      report_backend_error("could not resolve the working-directory workspace")
-      return
-    end
-    resolve_graph_path(workspace.path, name, function(relative, path_error, source)
+  source_workspace(name, still_selected, function(workspace, relative, source)
+    backend = backend or require("igneous.backend")
+    local query = { source = relative, line = cursor[1], column = cursor[2] }
+    backend.follow_link(options.backend, workspace.path, query, function(result, err)
       if not still_selected() then
         return
       end
-      if not relative then
-        report_backend_error(path_error)
+      if err then
+        report_backend_error(err)
         return
       end
-      backend = backend or require("igneous.backend")
-      local query = { source = relative, line = cursor[1], column = cursor[2] }
-      backend.follow_link(options.backend, workspace.path, query, function(result, err)
-        if not still_selected() then
+      local navigation = require("igneous.navigation")
+      local target, result_error = navigation.target(result, relative, buf)
+      if not target then
+        report_backend_error(result_error or "backend sent no link target")
+        return
+      end
+      with_workspace_note(workspace, target.path, still_selected, function(filename, unchanged)
+        navigation.open(win, filename, target, {
+          source = source,
+          still_selected = still_selected,
+          configured = function()
+            return options == config
+          end,
+          unchanged = unchanged,
+          report_error = report_backend_error,
+        })
+      end)
+    end)
+  end)
+end
+
+local function complete_link()
+  local options = config
+  local function available()
+    return api.nvim_get_mode().mode == "i" and vim.fn.complete_info({ "mode" }).mode == ""
+  end
+  if not available() then
+    return
+  end
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  local name = api.nvim_buf_get_name(buf)
+  if name == "" or vim.bo[buf].buftype ~= "" or not vim.tbl_contains(options.filetypes, vim.bo[buf].filetype) then
+    return
+  end
+  local completion = require("igneous.completion")
+  local session = insert_session
+  local cursor, tick = api.nvim_win_get_cursor(win), api.nvim_buf_get_changedtick(buf)
+  local context = completion.context(api.nvim_get_current_line(), cursor[2])
+  if not context then
+    return
+  end
+  if options.backend == false then
+    report_backend_error("link completion is disabled")
+    return
+  end
+  if not completion.in_markdown(buf, cursor[1] - 1, context.opening) then
+    return
+  end
+  local function current()
+    return options == config
+      and insert_session == session
+      and available()
+      and api.nvim_get_current_win() == win
+      and api.nvim_get_current_buf() == buf
+      and api.nvim_buf_get_name(buf) == name
+      and api.nvim_buf_get_changedtick(buf) == tick
+      and vim.deep_equal(api.nvim_win_get_cursor(win), cursor)
+  end
+  source_workspace(name, current, function(workspace, relative)
+    backend = backend or require("igneous.backend")
+    backend.complete_link(
+      options.backend,
+      workspace.path,
+      { source = relative, query = context.query },
+      function(result, err)
+        if not current() then
           return
         end
         if err then
           report_backend_error(err)
           return
         end
-        local navigation = require("igneous.navigation")
-        local target, result_error = navigation.target(result, relative, buf)
-        if not target then
-          report_backend_error(result_error or "backend sent no link target")
-          return
+        local items = completion.items(result)
+        if not items then
+          report_backend_error("backend sent invalid link completions")
+        elseif #items > 0 and not pcall(vim.fn.complete, context.start, items) then
+          report_backend_error("could not show link completions")
         end
-        with_workspace_note(workspace, target.path, still_selected, function(filename, unchanged)
-          navigation.open(win, filename, target, {
-            source = source,
-            still_selected = still_selected,
-            configured = function()
-              return options == config
-            end,
-            unchanged = unchanged,
-            report_error = report_backend_error,
-          })
-        end)
-      end)
-    end)
+      end
+    )
   end)
 end
 
@@ -481,6 +551,7 @@ function M.setup(opts)
       local_graph_command,
       graph_open_command,
       follow_command,
+      complete_command,
     }) do
       if existing[name] then
         error("igneous.setup: :" .. name .. " is already defined", 2)
@@ -524,6 +595,10 @@ function M.setup(opts)
       desc = "Follow the Markdown link under the cursor",
       force = false,
     })
+    api.nvim_create_user_command(complete_command, complete_link, {
+      desc = "Complete the Markdown link destination in Insert mode",
+      force = false,
+    })
     existing = api.nvim_get_commands({})
     registered_commands = {
       [command] = existing[command],
@@ -533,6 +608,7 @@ function M.setup(opts)
       [local_graph_command] = existing[local_graph_command],
       [graph_open_command] = existing[graph_open_command],
       [follow_command] = existing[follow_command],
+      [complete_command] = existing[complete_command],
     }
     autocmds = {
       api.nvim_create_autocmd({ "FileType", "BufEnter", "BufWinEnter" }, {
@@ -546,6 +622,12 @@ function M.setup(opts)
         pattern = "buftype",
         callback = function()
           reconcile(api.nvim_get_current_buf())
+        end,
+      }),
+      api.nvim_create_autocmd({ "InsertEnter", "InsertLeave" }, {
+        desc = "Invalidate pending Igneous link completion",
+        callback = function()
+          insert_session = insert_session + 1
         end,
       }),
       -- BufWipeout also fires on rename, which must preserve presentation state.

@@ -1,5 +1,6 @@
 //! Shared workspace and note operations.
 
+pub mod completion;
 pub mod frontmatter;
 pub mod graph;
 pub mod index;

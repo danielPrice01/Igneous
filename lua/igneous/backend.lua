@@ -27,11 +27,11 @@ local function complete_graph(state, graph, err)
   end
 end
 
-local function complete_link(state, result, err)
-  local follow = state.follow
-  state.follow = nil
-  if follow then
-    follow.done(result, err)
+local function finish_link_request(state, result, err)
+  local request = state.link_request
+  state.link_request = nil
+  if request then
+    request.done(result, err)
   end
 end
 
@@ -55,12 +55,12 @@ end
 local function fail(state, err)
   if release(state) then
     kill(state)
-    if state.status and state.on_background_error and not state.graph_done and not state.follow then
+    if state.status and state.on_background_error and not state.graph_done and not state.link_request then
       state.on_background_error(err)
     end
     complete(state, nil, err)
     complete_graph(state, nil, err)
-    complete_link(state, nil, err)
+    finish_link_request(state, nil, err)
   end
 end
 
@@ -111,16 +111,19 @@ local function next_poll(state)
 end
 
 local follow_method = "workspace/followLink"
+local completion_method = "workspace/completeLink"
 
-local function request_link(state)
-  if not state.supports_follow then
-    complete_link(state, nil, "backend does not support following links")
+local function send_link_request(state)
+  local request = state.link_request
+  if not vim.tbl_contains(state.methods, request.method) then
+    local operation = request.method == follow_method and "following links" or "link completion"
+    finish_link_request(state, nil, "backend does not support " .. operation)
     next_poll(state)
     return
   end
   close(state.poll)
   state.poll = nil
-  send(state, follow_method, state.follow.params)
+  send(state, request.method, request.params)
 end
 
 local function natural(number)
@@ -163,8 +166,8 @@ local function watch_reply(state, result)
     refresh(state)
     return
   end
-  if active == state and state.follow and not state.pending then
-    request_link(state)
+  if active == state and state.link_request and not state.pending then
+    send_link_request(state)
     return
   end
   next_poll(state)
@@ -195,8 +198,8 @@ local function reply(state, frame)
         complete_graph(state, nil, err)
         next_poll(state)
       end
-    elseif method == follow_method then
-      complete_link(state, nil, err)
+    elseif method == follow_method or method == completion_method then
+      finish_link_request(state, nil, err)
       next_poll(state)
     else
       fail(state, err)
@@ -207,15 +210,15 @@ local function reply(state, frame)
   local result = message.result
   if method == "initialize" and type(result) == "table" and result.version == 1 then
     local methods = vim.islist(result.methods) and result.methods or {}
+    state.methods = methods
     state.supports_graph = vim.tbl_contains(methods, "workspace/graph")
     state.supports_watch = vim.tbl_contains(methods, "workspace/watch")
-    state.supports_follow = vim.tbl_contains(methods, follow_method)
     if type(result.capabilities) == "table" then
       state.supports_graph_labels = result.capabilities.graph_labels == true
       state.supports_graph_center = result.capabilities.graph_center == true
     end
-    if state.follow then
-      request_link(state)
+    if state.link_request then
+      send_link_request(state)
     elseif state.supports_watch then
       watch(state)
     else
@@ -233,12 +236,12 @@ local function reply(state, frame)
     end
     complete_graph(state, result)
     next_poll(state)
-  elseif method == follow_method then
-    if result ~= vim.NIL and type(result) ~= "table" then
+  elseif method == follow_method or method == completion_method then
+    if type(result) ~= "table" and not (method == follow_method and result == vim.NIL) then
       fail(state, "backend sent an invalid link result")
       return
     end
-    complete_link(state, result)
+    finish_link_request(state, result)
     next_poll(state)
   elseif type(result) ~= "table" or not natural(result.documents) then
     fail(state, "backend sent an incompatible reply")
@@ -320,7 +323,7 @@ local function start(state)
   if not ok then
     active = nil
     complete(state, nil, "could not start backend executable")
-    complete_link(state, nil, "could not start backend executable")
+    finish_link_request(state, nil, "could not start backend executable")
     return
   end
   state.process = process
@@ -334,7 +337,7 @@ end
 -- on_background_error, when supplied, reports one fatal failure of an established live session.
 function M.refresh(executable, root, done, on_background_error)
   if active then
-    if active.done or active.graph_done or active.follow then
+    if active.done or active.graph_done or active.link_request then
       done(nil, "backend already has a foreground request")
       return
     end
@@ -360,22 +363,22 @@ function M.refresh(executable, root, done, on_background_error)
   })
 end
 
---- Resolve a link through the workspace backend without refreshing its live index.
-function M.follow_link(executable, root, params, done)
+local function link_request(executable, root, method, params, done)
+  local request = { method = method, params = params, done = done }
   if active then
     if
       active.done
       or active.graph_done
-      or active.follow
+      or active.link_request
       or (active.pending and active.pending ~= "workspace/watch")
     then
       done(nil, "backend already has a foreground request")
       return
     end
     if active.executable == executable and active.root == root then
-      active.follow = { params = params, done = done }
+      active.link_request = request
       if not active.pending then
-        request_link(active)
+        send_link_request(active)
       end
       return
     end
@@ -388,8 +391,18 @@ function M.follow_link(executable, root, params, done)
   start({
     executable = executable,
     root = root,
-    follow = { params = params, done = done },
+    link_request = request,
   })
+end
+
+--- Resolve a link without refreshing the backend's live index.
+function M.follow_link(executable, root, params, done)
+  link_request(executable, root, follow_method, params, done)
+end
+
+--- Find link completions without refreshing the backend's live index.
+function M.complete_link(executable, root, params, done)
+  link_request(executable, root, completion_method, params, done)
 end
 
 --- Refresh and query the graph through the active workspace backend.
