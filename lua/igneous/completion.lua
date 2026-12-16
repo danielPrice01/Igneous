@@ -5,10 +5,10 @@ local api = vim.api
 --- The native completion API replaces only the text before the cursor.
 function M.context(line, column)
   local prefix, suffix = line:sub(1, column), line:sub(column + 1)
-  local opening, _, query = prefix:find("%[%[([^%[%]#|]*)$")
+  local opening, _, query = prefix:find("%[%[([^%[%]|]*)$")
   local wiki = opening ~= nil
   if not wiki then
-    opening, _, query = prefix:find("%[[^%[%]]*%]%(([^()%[%]#]*)$")
+    opening, _, query = prefix:find("%[[^%[%]]*%]%(([^()%[%]]*)$")
   end
   if not opening then
     return nil
@@ -17,10 +17,23 @@ function M.context(line, column)
   if (escaped and #escaped % 2 ~= 0) or (opening > 1 and prefix:sub(opening - 1, opening - 1) == "!") then
     return nil
   end
-  if suffix ~= "" and not (wiki and suffix:match("^%]%]") or suffix:match(wiki and "^[#|]" or "^[#)]")) then
+  local target, fragment = query:match("^([^#]*)#([^#]*)$")
+  if query:find("#", 1, true) and not fragment then
     return nil
   end
-  return { start = column - #query + 1, query = query, opening = opening - 1 }
+  local closing = (wiki and (suffix:sub(1, 2) == "]]" or suffix:sub(1, 1) == "|"))
+    or (not wiki and suffix:sub(1, 1) == ")")
+  if suffix ~= "" and not closing and not (not fragment and suffix:sub(1, 1) == "#") then
+    return nil
+  end
+  query = fragment or query
+  return {
+    start = column - #query + 1,
+    query = query,
+    opening = opening - 1,
+    target = target,
+    wiki = wiki,
+  }
 end
 
 --- Check a bounded snapshot in the existing Markdown grammars. The link
@@ -59,7 +72,7 @@ function M.in_markdown(buf, row, column)
 end
 
 --- Translate validated backend candidates to native completion items.
-function M.items(result)
+function M.items(result, heading)
   if type(result) ~= "table" or not vim.islist(result.items) then
     return nil
   end
@@ -76,8 +89,8 @@ function M.items(result)
     end
     items[#items + 1] = {
       word = item.destination,
-      abbr = vim.fn.strtrans(item.path),
-      menu = vim.fn.strtrans(item.title),
+      abbr = vim.fn.strtrans(heading and item.title or item.path),
+      menu = vim.fn.strtrans(heading and item.path or item.title),
     }
   end
   return items

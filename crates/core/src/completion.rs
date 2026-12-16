@@ -3,10 +3,12 @@
 use crate::{
     index::{Document, Index},
     labels::Filter,
-    links::percent_decode,
+    links::{heading_ids, percent_decode},
     search,
+    workspace::Workspace,
 };
 use std::fmt::Write;
+use std::io;
 
 const MAX_SUGGESTIONS: usize = 64;
 
@@ -15,6 +17,53 @@ const MAX_SUGGESTIONS: usize = 64;
 pub struct DocumentLink<'a> {
     pub document: &'a Document,
     pub destination: String,
+}
+
+/// A heading ID for display and its escaped fragment (without `#`).
+pub struct HeadingLink {
+    pub id: String,
+    pub destination: String,
+}
+
+/// The exact linked path and the matching headings in source order.
+pub struct HeadingLinks {
+    pub path: String,
+    pub items: Vec<HeadingLink>,
+}
+
+/// Complete anchors in a freshly read local target. An empty target selects
+/// the source (a self-link). Returns `None` for an unresolvable document.
+pub fn heading_links(
+    workspace: &Workspace,
+    source: &str,
+    target: &str,
+    query: &str,
+    wiki: bool,
+) -> io::Result<Option<HeadingLinks>> {
+    let Some(headings) = heading_ids(workspace, source, target, wiki)? else {
+        return Ok(None);
+    };
+    let decoded = percent_decode(query).ok();
+    let query = decoded.as_deref().unwrap_or(query).trim().to_lowercase();
+    let slug = query.split_whitespace().collect::<Vec<_>>().join("-");
+    let items = headings
+        .ids
+        .into_iter()
+        .filter(|id| {
+            let id = id.to_lowercase();
+            id.contains(&query) || id.contains(&slug)
+        })
+        .take(MAX_SUGGESTIONS)
+        .map(|id| {
+            let mut destination = String::new();
+            append_encoded(&mut destination, &id, false);
+            HeadingLink { id, destination }
+        })
+        .collect();
+    Ok(Some(HeadingLinks {
+        path: headings.path,
+        items,
+    }))
 }
 
 /// Complete a partial document destination using fuzzy title/path search.
@@ -84,12 +133,19 @@ fn relative_destination(directory: &[&str], path: &str) -> Option<String> {
         "../".repeat(parents)
     };
     let suffix = path.split('/').skip(shared).collect::<Vec<_>>().join("/");
-    for byte in suffix.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~') {
+    append_encoded(&mut destination, &suffix, true);
+    Some(destination)
+}
+
+fn append_encoded(destination: &mut String, text: &str, path: bool) {
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'.' | b'~')
+            || (path && byte == b'/')
+        {
             destination.push(char::from(byte));
         } else {
             let _ = write!(destination, "%{byte:02X}");
         }
     }
-    Some(destination)
 }

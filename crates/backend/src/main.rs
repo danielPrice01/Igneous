@@ -9,7 +9,7 @@ use std::sync::{
 use std::time::Duration;
 
 use igneous_core::{
-    completion::document_links,
+    completion::{document_links, heading_links},
     graph::Graph,
     index::Index,
     labels::Filter,
@@ -40,6 +40,12 @@ enum Work {
     CompleteLink {
         source: String,
         query: String,
+    },
+    CompleteHeading {
+        source: String,
+        target: String,
+        query: String,
+        wiki: bool,
     },
     FollowLink {
         source: String,
@@ -176,6 +182,14 @@ impl<W: Write> Session<W> {
                 self.error(Some(id), -32602, "expected empty params")?;
             }
             "workspace/graph" => self.graph(id, params)?,
+            "workspace/completeHeading" => match heading_completion(params) {
+                Some(work) => self.enqueue(id, work)?,
+                None => self.error(
+                    Some(id),
+                    -32602,
+                    "expected source, target path, query and wiki flag",
+                )?,
+            },
             "workspace/completeLink" => match link_completion(params) {
                 Some(work) => self.enqueue(id, work)?,
                 None => self.error(Some(id), -32602, "expected a source path and string query")?,
@@ -254,7 +268,7 @@ impl<W: Write> Session<W> {
             id,
             json!({
                 "version":1,
-                "methods":["shutdown","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
+                "methods":["shutdown","workspace/completeHeading","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
                 "capabilities":{"graph_labels":true,"graph_center":true}
             }),
         )?;
@@ -384,6 +398,14 @@ impl<W: Write> Session<W> {
                         Work::CompleteLink { source, query } => {
                             Event::LinksCompleted(complete_link(&workspace, &source, &query))
                         }
+                        Work::CompleteHeading {
+                            source,
+                            target,
+                            query,
+                            wiki,
+                        } => Event::LinksCompleted(complete_heading(
+                            &workspace, &source, &target, &query, wiki,
+                        )),
                     };
                     let _ = send.send(event);
                 }) {
@@ -466,9 +488,11 @@ impl<W: Write> Session<W> {
         if let Some(Some(id)) = self.active.take() {
             match result {
                 Ok(Some(result)) => self.result(id, result)?,
-                Ok(None) => {
-                    self.error(Some(id), -32006, "source is not an indexed workspace note")?
-                }
+                Ok(None) => self.error(
+                    Some(id),
+                    -32006,
+                    "source or linked note could not be resolved in the workspace",
+                )?,
                 Err(error) => self.error(Some(id), -32003, &error.to_string())?,
             }
         }
@@ -569,6 +593,31 @@ fn complete_link(workspace: &Workspace, source: &str, query: &str) -> io::Result
     }))
 }
 
+fn complete_heading(
+    workspace: &Workspace,
+    source: &str,
+    target: &str,
+    query: &str,
+    wiki: bool,
+) -> io::Result<Option<Value>> {
+    Ok(
+        heading_links(workspace, source, target, query, wiki)?.map(|headings| {
+            let items: Vec<_> = headings
+                .items
+                .into_iter()
+                .map(|heading| {
+                    json!({
+                    "path":headings.path,
+                    "title":heading.id,
+                    "destination":heading.destination
+                    })
+                })
+                .collect();
+            json!({"items":items})
+        }),
+    )
+}
+
 fn graph_labels(value: Option<&Value>) -> Option<Vec<&str>> {
     let Some(value) = value else {
         return Some(Vec::new());
@@ -632,6 +681,25 @@ fn link_completion(params: &serde_json::Map<String, Value>) -> Option<Work> {
     (query.len() <= MAX_PATH_BYTES).then(|| Work::CompleteLink {
         source: source.into(),
         query: query.into(),
+    })
+}
+
+fn heading_completion(params: &serde_json::Map<String, Value>) -> Option<Work> {
+    if params.len() != 4 {
+        return None;
+    }
+    let source = source_path(params)?;
+    let target = params.get("target")?.as_str()?;
+    let query = params.get("query")?.as_str()?;
+    let wiki = params.get("wiki")?.as_bool()?;
+    (target.len() <= MAX_PATH_BYTES
+        && query.len() <= MAX_PATH_BYTES
+        && !target.contains(['#', '\0']))
+    .then(|| Work::CompleteHeading {
+        source: source.into(),
+        target: target.into(),
+        query: query.into(),
+        wiki,
     })
 }
 

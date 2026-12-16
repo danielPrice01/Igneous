@@ -410,26 +410,27 @@ local function complete_link()
   end
   source_workspace(name, current, function(workspace, relative)
     backend = backend or require("igneous.backend")
-    backend.complete_link(
-      options.backend,
-      workspace.path,
-      { source = relative, query = context.query },
-      function(result, err)
-        if not current() then
-          return
-        end
-        if err then
-          report_backend_error(err)
-          return
-        end
-        local items = completion.items(result)
-        if not items then
-          report_backend_error("backend sent invalid link completions")
-        elseif #items > 0 and not pcall(vim.fn.complete, context.start, items) then
-          report_backend_error("could not show link completions")
-        end
+    local request = backend.complete_link
+    local query = { source = relative, query = context.query }
+    if context.target then
+      request = backend.complete_heading
+      query.target, query.wiki = context.target, context.wiki
+    end
+    request(options.backend, workspace.path, query, function(result, err)
+      if not current() then
+        return
       end
-    )
+      if err then
+        report_backend_error(err)
+        return
+      end
+      local items = completion.items(result, context.target ~= nil)
+      if not items then
+        report_backend_error("backend sent invalid link completions")
+      elseif #items > 0 and not pcall(vim.fn.complete, context.start, items) then
+        report_backend_error("could not show link completions")
+      end
+    end)
   end)
 end
 

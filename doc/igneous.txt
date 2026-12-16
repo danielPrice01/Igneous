@@ -141,7 +141,9 @@ COMMANDS                                                    *igneous-commands*
                         2,000 lines or 64 KiB.
                         Suggestions insert only the destination. Complete
                         the closing syntax yourself, or keep existing
-                        closing syntax. Heading completion is unavailable.
+                        closing syntax. After `#`, complete heading IDs
+                        from the saved target note; `[text](#` and `[[#`
+                        complete headings from the saved source.
                         Existing completion functions and menus are kept.
                         There is no default mapping. To opt in: >lua
                           vim.keymap.set("i", "<F8>", "<Cmd>IgneousCompleteLink<CR>")

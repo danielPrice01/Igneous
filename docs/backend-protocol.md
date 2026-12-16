@@ -17,7 +17,7 @@ Example transcript, one frame per line, alternating client and server:
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"versions":[1],"root":"/notes"}}
-{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"]}}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/completeHeading","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"]}}
 {"jsonrpc":"2.0","id":2,"method":"workspace/refresh","params":{}}
 {"jsonrpc":"2.0","id":2,"result":{"documents":12}}
 {"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}
@@ -98,6 +98,20 @@ An empty query orders candidates by path; a nonempty query uses fuzzy
 title/path ranking. `destination` is an explicit, percent-escaped
 source-relative path for use in a Markdown or wiki link. No match returns
 an empty list. The call does not change the live workspace snapshot.
+
+`workspace/completeHeading`, when advertised, accepts
+`{"source":"relative/note.md","target":"linked.md","query":"partial-id","wiki":false}`.
+Strings are bounded to 4,096 UTF-8 bytes. `target` is the literal local link
+destination before `#`, or an empty string for the source note. `wiki`
+selects wiki rather than Markdown target resolution. Invalid parameters
+return `-32602`; a missing or ambiguous target returns `-32006`. Return
+`{items:[{path,title,destination},...]}` with at most 64 resolvable
+heading IDs, in source order, from a fresh target read. Ambiguous IDs and
+IDs that cannot be linked are omitted. Filter by a case-insensitive ID
+substring; query spaces can match hyphens. `title` is the ID shown in
+the menu and `destination` is its percent-escaped fragment, without `#`.
+A missing match returns an empty list. Unreadable targets return `-32003`.
+This request does not change the live workspace snapshot.
 
 `shutdown` stops acceptance of work, cancels outstanding requests, sends their terminal replies before its own reply, flushes and exits. On stdin EOF terminate without waiting for more data. On disconnect, the client fails pending requests, discards partial frames and never matches an old reply against a restarted child.
 

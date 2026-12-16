@@ -37,6 +37,7 @@ RUST_TESTS = {
     "D03": ("labels",),
     "D04": ("query",),
     "D05": ("links",),
+    "D06": ("links",),
     "D07": ("links",),
     "F01": ("cli",),
     "G04": ("cli",),
@@ -247,6 +248,8 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "follow_link", env=env)
             if feature == "D05":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "complete_link", env=env)
+            if feature == "D06":
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "complete_heading", env=env)
             search_test = {
                 "D01": "fuzzy_search_",
                 "D02": "full_text_grep_",

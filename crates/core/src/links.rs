@@ -5,6 +5,7 @@ use std::{io, ops::Range, path::Path};
 
 use crate::index::{portable_path, MAX_DOCUMENT_BYTES};
 use crate::workspace::{read_document, Workspace};
+use cap_std::fs::Dir;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,12 +57,7 @@ pub fn at_cursor(
     column: usize,
 ) -> io::Result<CursorLink> {
     let root = workspace.open()?;
-    let discovered = workspace.discover_from(&root, &[], true)?;
-    let relative_paths: Vec<_> = discovered
-        .paths
-        .iter()
-        .map(|path| portable_path(path))
-        .collect();
+    let relative_paths = navigation_paths(workspace, &root)?;
     let paths = NotePaths::new(relative_paths.iter().map(String::as_str));
     if !paths.exact.contains(source) {
         return Err(io::Error::new(
@@ -69,30 +65,7 @@ pub fn at_cursor(
             "source is not a workspace note",
         ));
     }
-    let read_note = |relative: &str| {
-        let bytes = read_document(&root, Path::new(relative), MAX_DOCUMENT_BYTES)?;
-        if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "note exceeds 8 MiB",
-            ));
-        }
-        let text = String::from_utf8(bytes)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "note must be valid UTF-8"))?;
-        if text.contains('\r')
-            && text.split_inclusive('\n').any(|line| {
-                line.strip_suffix("\r\n")
-                    .map_or_else(|| line.contains(['\r', '\n']), |line| line.contains('\r'))
-            })
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "unsupported line endings; link navigation requires uniform LF or CRLF",
-            ));
-        }
-        Ok(text)
-    };
-    let source_text = read_note(source)?;
+    let source_text = read_note(&root, source)?;
     let (parsed, cursor_byte) =
         ParsedNote::parse_with_cursor(source_text.as_bytes(), Some((line, column)));
     let Some(reference) =
@@ -100,7 +73,7 @@ pub fn at_cursor(
     else {
         return Ok(CursorLink::None);
     };
-    let destination = match destination(source, reference) {
+    let destination = match destination(source, &reference.text, reference.wiki) {
         Ok(Some(destination)) => destination,
         Ok(None) => return Ok(CursorLink::None),
         Err(problem) => return Ok(CursorLink::Unresolved(problem)),
@@ -110,7 +83,7 @@ pub fn at_cursor(
         Err(problem) => return Ok(CursorLink::Unresolved(problem)),
     };
     let target_text = (path != source && destination.fragment.is_some())
-        .then(|| read_note(path))
+        .then(|| read_note(&root, path))
         .transpose()?;
     let heading_line = match &target_text {
         Some(text) => destination.heading_line(&ParsedNote::parse(text.as_bytes())),
@@ -127,6 +100,96 @@ pub fn at_cursor(
         }),
         Err(problem) => Ok(CursorLink::Unresolved(problem)),
     }
+}
+
+pub(crate) struct HeadingIds {
+    pub(crate) path: String,
+    pub(crate) ids: Vec<String>,
+}
+
+pub(crate) fn heading_ids(
+    workspace: &Workspace,
+    source: &str,
+    target: &str,
+    wiki: bool,
+) -> io::Result<Option<HeadingIds>> {
+    let root = workspace.open()?;
+    let relative_paths = navigation_paths(workspace, &root)?;
+    let paths = NotePaths::new(relative_paths.iter().map(String::as_str));
+    if !paths.exact.contains(source) || target.contains('#') {
+        return Ok(None);
+    }
+    // Use the same Markdown parser as navigation so escapes and character
+    // references in a typed destination are interpreted identically.
+    let link = if wiki {
+        format!("[[{target}#]]")
+    } else {
+        format!("[link]({target}#)")
+    };
+    let parsed = ParsedNote::parse(link.as_bytes());
+    let [reference] = parsed.links.as_slice() else {
+        return Ok(None);
+    };
+    let has_single_delimiter = reference
+        .text
+        .strip_suffix('#')
+        .is_some_and(|base| !base.contains('#'));
+    if reference.span != (0..link.len()) || reference.wiki != wiki || !has_single_delimiter {
+        return Ok(None);
+    }
+    let Ok(Some(destination)) = destination(source, &reference.text, wiki) else {
+        return Ok(None);
+    };
+    let Ok(path) = destination.resolve_path(&paths) else {
+        return Ok(None);
+    };
+    let text = read_note(&root, path)?;
+    let mut ids: Vec<_> = ParsedNote::parse(text.as_bytes())
+        .heading_ids
+        .into_iter()
+        .filter_map(|(id, line)| {
+            let line = line.ok()?;
+            (!id.is_empty()).then_some((line, id))
+        })
+        .collect();
+    ids.sort_unstable();
+    Ok(Some(HeadingIds {
+        path: path.into(),
+        ids: ids.into_iter().map(|(_, id)| id).collect(),
+    }))
+}
+
+fn navigation_paths(workspace: &Workspace, root: &Dir) -> io::Result<Vec<String>> {
+    let discovered = workspace.discover_from(root, &[], true)?;
+    Ok(discovered
+        .paths
+        .iter()
+        .map(|path| portable_path(path))
+        .collect())
+}
+
+fn read_note(root: &Dir, relative: &str) -> io::Result<String> {
+    let bytes = read_document(root, Path::new(relative), MAX_DOCUMENT_BYTES)?;
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "note exceeds 8 MiB",
+        ));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "note must be valid UTF-8"))?;
+    if text.contains('\r')
+        && text.split_inclusive('\n').any(|line| {
+            line.strip_suffix("\r\n")
+                .map_or_else(|| line.contains(['\r', '\n']), |line| line.contains('\r'))
+        })
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unsupported line endings; link navigation requires uniform LF or CRLF",
+        ));
+    }
+    Ok(text)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -150,7 +213,7 @@ impl Links {
         let mut incoming = BTreeMap::<_, BTreeSet<_>>::new();
         for (source, note) in notes {
             for link in &note.links {
-                let target = match destination(source, link) {
+                let target = match destination(source, &link.text, link.wiki) {
                     Ok(Some(destination)) => destination.resolve_path(&paths).and_then(|path| {
                         Ok(Target {
                             path: path.into(),
@@ -417,14 +480,11 @@ fn is_markdown(path: &str) -> bool {
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("md"))
 }
 
-fn destination(source: &str, reference: &Reference) -> Result<Option<Destination>, Problem> {
-    let (path, fragment) = reference
-        .text
+fn destination(source: &str, text: &str, wiki: bool) -> Result<Option<Destination>, Problem> {
+    let (path, fragment) = text
         .split_once('#')
-        .map_or((reference.text.as_str(), None), |(path, fragment)| {
-            (path, Some(fragment))
-        });
-    let path = if reference.wiki {
+        .map_or((text, None), |(path, fragment)| (path, Some(fragment)));
+    let path = if wiki {
         path
     } else {
         path.split('?').next().unwrap_or(path)
@@ -452,7 +512,7 @@ fn destination(source: &str, reference: &Reference) -> Result<Option<Destination
     }) {
         return Ok(None);
     }
-    let bare_wiki = reference.wiki && !path.is_empty() && !path.contains('/');
+    let bare_wiki = wiki && !path.is_empty() && !path.contains('/');
     let normalized = if path.is_empty() {
         if fragment.is_none() {
             return Ok(None);
@@ -484,7 +544,7 @@ fn destination(source: &str, reference: &Reference) -> Result<Option<Destination
         }
         parents.join("/")
     };
-    if !reference.wiki && !is_markdown(&normalized) {
+    if !wiki && !is_markdown(&normalized) {
         return Ok(None);
     }
     let fragment = fragment
@@ -494,7 +554,7 @@ fn destination(source: &str, reference: &Reference) -> Result<Option<Destination
     Ok(Some(Destination {
         path: normalized,
         fragment,
-        wiki: reference.wiki,
+        wiki,
         bare_wiki,
     }))
 }

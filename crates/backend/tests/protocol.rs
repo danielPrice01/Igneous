@@ -104,7 +104,7 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
             "id":1,
             "result":{
                 "version":1,
-                "methods":["shutdown","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
+                "methods":["shutdown","workspace/completeHeading","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
                 "capabilities":{"graph_labels":true,"graph_center":true}
             }
         })
@@ -129,6 +129,43 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
         backend.replies.recv_timeout(Duration::from_secs(5)),
         Err(mpsc::RecvTimeoutError::Disconnected)
     ));
+}
+
+#[test]
+fn complete_heading_reads_fresh_resolvable_ids() {
+    let mut backend = Backend::start();
+    backend.send(backend.init(&[1]));
+    assert!(backend.reply()["result"]["methods"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("workspace/completeHeading")));
+    fs::write(backend.root.join("source.md"), "# Source").unwrap();
+    let target = backend.root.join("target.md");
+    fs::write(&target, "# 風\n\n# 風\n").unwrap();
+    let call = |backend: &mut Backend, id, target, query, wiki| {
+        backend.call(
+            id,
+            "workspace/completeHeading",
+            json!({"source":"source.md","target":target,"query":query,"wiki":wiki}),
+        )
+    };
+    assert_eq!(
+        call(&mut backend, 2, "target#bad", "", true)["error"]["code"],
+        -32602
+    );
+    assert_eq!(
+        call(&mut backend, 3, "missing.md", "", false)["error"]["code"],
+        -32006
+    );
+    assert_eq!(
+        call(&mut backend, 4, "target", "風-1", true)["result"],
+        json!({"items":[{"path":"target.md","title":"風-1","destination":"%E9%A2%A8-1"}]})
+    );
+    fs::write(target, "# Replaced").unwrap();
+    assert_eq!(
+        call(&mut backend, 5, "target.md", "風", false)["result"],
+        json!({"items":[]})
+    );
 }
 
 #[test]

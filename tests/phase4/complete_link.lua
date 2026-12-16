@@ -8,11 +8,13 @@ local completion = require("igneous.completion")
 local context = completion.context
 assert(context("[[needle]]", 8).query == "needle")
 assert(context("[text](needle#here)", 13).query == "needle")
+local anchor = assert(context("[[one.md#partial|label]]", 16))
+assert(anchor.target == "one.md" and anchor.query == "partial" and anchor.wiki)
 assert(not context("[[needle]]", 5), "must not replace only part of a destination")
 assert(not context("\\[[needle", 9), "escaped wiki opener")
 assert(not context("![image](needle", 15), "image destination")
 vim.fn.writefile({ "# Source" }, "source.md")
-vim.fn.writefile({ "---", "title: Needle", "---" }, "target # %.md")
+vim.fn.writefile({ "---", "title: Needle", "---", "# 風", "", "# 風" }, "target # %.md")
 vim.cmd.edit("source.md")
 vim.bo.filetype = "markdown"
 api.nvim_set_option_value("omnifunc", "ExistingProvider", { buf = 0 })
@@ -26,7 +28,7 @@ local function input(keys, flags)
   api.nvim_feedkeys(api.nvim_replace_termcodes(keys, true, false, true), flags, false)
 end
 
-local function complete(line)
+local function complete(line, label)
   api.nvim_buf_set_lines(0, 0, -1, false, { line })
   local deadline = uv.hrtime() + 3000000000
   local items
@@ -44,13 +46,17 @@ local function complete(line)
   vim.defer_fn(receive, 10)
   input("A<F12>", "xt!")
   assert(items and #items == 1, "completion did not return the expected item")
-  assert(items[1].abbr == "target # %.md")
+  assert(items[1].abbr == (label or "target # %.md"))
 end
 
 complete("[[needle")
 assert(api.nvim_get_current_line() == "[[./target%20%23%20%25.md")
 complete("風 [label](needle")
 assert(api.nvim_get_current_line() == "風 [label](./target%20%23%20%25.md")
+complete("[label](./target%20%23%20%25.md#風-1", "風-1")
+assert(api.nvim_get_current_line() == "[label](./target%20%23%20%25.md#%E9%A2%A8-1")
+complete("[[#sou", "source")
+assert(api.nvim_get_current_line() == "[[#source")
 
 local backend = require("igneous.backend")
 local request = backend.complete_link

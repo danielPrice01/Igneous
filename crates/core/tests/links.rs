@@ -1,5 +1,5 @@
 use igneous_core::{
-    completion::document_links,
+    completion::{document_links, heading_links},
     index::Index,
     links::{self, CursorLink, Problem, Target},
     workspace::Workspace,
@@ -156,6 +156,99 @@ fn bounds_empty_completion_in_bytewise_path_order() {
     assert_eq!(items.len(), 64);
     assert_eq!(items[0].destination, "./note-00.md");
     assert_eq!(items[63].destination, "./note-63.md");
+}
+
+#[test]
+fn completes_fresh_resolvable_anchors_and_preserves_heading_order() {
+    let fixture = Fixture::new(&[
+        ("source/current.md", "# Self {#Self_ID}"),
+        (
+            "one/leaf.md",
+            "# 風\n\n# Other {#duplicate}\n\n# 風\n\n# Reused {#duplicate}\n\n# Spaces Here",
+        ),
+        ("two/leaf.md", "# Another"),
+    ]);
+    let workspace = fixture.workspace();
+    let source = "source/current.md";
+    let target = "../one/leaf.md";
+    let anchors =
+        |target, query, wiki| heading_links(&workspace, source, target, query, wiki).unwrap();
+    let suggestions = anchors(target, "", false).unwrap();
+    assert_eq!(suggestions.path, "one/leaf.md");
+    assert_eq!(
+        suggestions
+            .items
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        ["風", "風-1", "spaces-here"]
+    );
+    let repeated = anchors(target, "%E9%A2%A8", true).unwrap();
+    assert_eq!(repeated.items[1].destination, "%E9%A2%A8-1");
+    assert_eq!(
+        anchors("", "self", false).unwrap().items[0].destination,
+        "Self_ID"
+    );
+    assert!(anchors("leaf", "", true).is_none());
+    assert!(anchors("missing.md", "", false).is_none());
+    assert!(anchors("../../outside.md", "", false).is_none());
+    assert!(anchors(target, "duplicate", false)
+        .unwrap()
+        .items
+        .is_empty());
+    assert_eq!(
+        anchors(target, "spaces here", false).unwrap().items.len(),
+        1
+    );
+
+    fs::write(
+        fixture.0.join(source),
+        format!("[heading]({target}#{})", repeated.items[1].destination),
+    )
+    .unwrap();
+    assert_eq!(
+        fixture.index().links().outgoing(source)[0]
+            .target
+            .as_ref()
+            .unwrap()
+            .heading_line,
+        Some(5)
+    );
+    fs::write(fixture.0.join("one/leaf.md"), "# Removed").unwrap();
+    assert!(anchors(target, "風", false).unwrap().items.is_empty());
+}
+
+#[test]
+fn completes_headings_in_the_same_unescaped_destination_navigation_resolves() {
+    let fixture = Fixture::new(&[
+        ("source.md", "# Source"),
+        ("A&B.md", "# Actual"),
+        ("A&amp;B.md", "# Different"),
+    ]);
+    let workspace = fixture.workspace();
+    let suggestions = heading_links(&workspace, "source.md", "A&amp;B.md", "", false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(suggestions.path, "A&B.md");
+    let anchor = &suggestions.items[0].destination;
+    assert_eq!(anchor, "actual");
+    fs::write(
+        fixture.0.join("source.md"),
+        format!("[note](A&amp;B.md#{anchor})"),
+    )
+    .unwrap();
+    let index = fixture.index();
+    let target = index.links().outgoing("source.md")[0]
+        .target
+        .as_ref()
+        .unwrap();
+    assert_eq!(target.path, suggestions.path);
+    assert_eq!(target.heading_line, Some(1));
+    assert!(
+        heading_links(&workspace, "source.md", "A&amp;B.md&num;old", "", false)
+            .unwrap()
+            .is_none()
+    );
 }
 
 impl Drop for Fixture {

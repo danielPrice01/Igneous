@@ -112,12 +112,17 @@ end
 
 local follow_method = "workspace/followLink"
 local completion_method = "workspace/completeLink"
+local heading_method = "workspace/completeHeading"
+local link_operations = {
+  [follow_method] = "following links",
+  [completion_method] = "link completion",
+  [heading_method] = "heading completion",
+}
 
 local function send_link_request(state)
   local request = state.link_request
   if not vim.tbl_contains(state.methods, request.method) then
-    local operation = request.method == follow_method and "following links" or "link completion"
-    finish_link_request(state, nil, "backend does not support " .. operation)
+    finish_link_request(state, nil, "backend does not support " .. link_operations[request.method])
     next_poll(state)
     return
   end
@@ -198,7 +203,7 @@ local function reply(state, frame)
         complete_graph(state, nil, err)
         next_poll(state)
       end
-    elseif method == follow_method or method == completion_method then
+    elseif link_operations[method] then
       finish_link_request(state, nil, err)
       next_poll(state)
     else
@@ -236,7 +241,7 @@ local function reply(state, frame)
     end
     complete_graph(state, result)
     next_poll(state)
-  elseif method == follow_method or method == completion_method then
+  elseif link_operations[method] then
     if type(result) ~= "table" and not (method == follow_method and result == vim.NIL) then
       fail(state, "backend sent an invalid link result")
       return
@@ -403,6 +408,11 @@ end
 --- Find link completions without refreshing the backend's live index.
 function M.complete_link(executable, root, params, done)
   link_request(executable, root, completion_method, params, done)
+end
+
+--- Find anchor completions without refreshing the backend's live index.
+function M.complete_heading(executable, root, params, done)
+  link_request(executable, root, heading_method, params, done)
 end
 
 --- Refresh and query the graph through the active workspace backend.
