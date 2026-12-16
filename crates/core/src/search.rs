@@ -2,6 +2,7 @@
 
 use crate::index::{Document, Index, MAX_DOCUMENT_BYTES};
 use crate::labels::Filter;
+use crate::query::DocumentFilter;
 use crate::workspace::{read_document, Workspace};
 use std::{io, path::Path};
 
@@ -33,10 +34,20 @@ fn quality(text: &str, query: &str) -> Option<Quality> {
     }
 }
 
-/// Find retained documents by best title or path match, preferring titles
-/// of equal match quality and breaking remaining ties by bytewise path.
+/// Find documents retained by a label filter by best title or path match.
 /// `None` means the query was empty after trimming whitespace.
 pub fn fuzzy<'a>(index: &'a Index, query: &str, filter: Filter<'_>) -> Option<Vec<&'a Document>> {
+    fuzzy_with_metadata(index, query, filter.into())
+}
+
+/// Find filtered documents by best title or path match, preferring titles
+/// of equal match quality and breaking remaining ties by bytewise path.
+/// `None` means the query was empty after trimming whitespace.
+pub fn fuzzy_with_metadata<'a>(
+    index: &'a Index,
+    query: &str,
+    filter: DocumentFilter<'_>,
+) -> Option<Vec<&'a Document>> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return None;
@@ -44,7 +55,7 @@ pub fn fuzzy<'a>(index: &'a Index, query: &str, filter: Filter<'_>) -> Option<Ve
 
     let mut matches: Vec<_> = index
         .documents(Filter::default())
-        .filter(|document| filter.matches(&document.tags))
+        .filter(|document| filter.matches(document))
         .filter_map(|document| {
             // The boolean ranks title above path at the same quality.
             let title = quality(&document.title, &query).map(|quality| (quality, true));
@@ -68,19 +79,31 @@ pub struct LineMatch<'a> {
     pub text: String,
 }
 
-/// Search the current contents (including frontmatter) of notes selected by
-/// the index and label filter. Matches are literal and case-sensitive, with
-/// one row per matching LF/CRLF line, ordered by path and line number.
-///
-/// An empty query returns `InvalidInput`. Notes must be readable UTF-8 and at
-/// most 8 MiB. Results are limited to 100,000 rows and 16 MiB of combined path
-/// and text bytes. A read failure or exceeded limit returns an error without
-/// partial results.
+/// Search current note contents using a label filter.
+/// See [`grep_with_metadata`] for match and resource limits.
 pub fn grep<'a>(
     workspace: &Workspace,
     index: &'a Index,
     text: &str,
     filter: Filter<'_>,
+) -> io::Result<Vec<LineMatch<'a>>> {
+    grep_with_metadata(workspace, index, text, filter.into())
+}
+
+/// Search the current contents (including frontmatter) of notes selected by
+/// applying the filter to the indexed snapshot. Matches are literal and
+/// case-sensitive, with one row per matching LF/CRLF line, ordered by path and
+/// line number.
+///
+/// An empty query returns `InvalidInput`. Notes must be readable UTF-8 and at
+/// most 8 MiB. Results are limited to 100,000 rows and 16 MiB of combined path
+/// and text bytes. A read failure or exceeded limit returns an error without
+/// partial results.
+pub fn grep_with_metadata<'a>(
+    workspace: &Workspace,
+    index: &'a Index,
+    text: &str,
+    filter: DocumentFilter<'_>,
 ) -> io::Result<Vec<LineMatch<'a>>> {
     if text.is_empty() {
         return Err(io::Error::new(
@@ -92,7 +115,7 @@ pub fn grep<'a>(
     let mut matches = Vec::new();
     let mut match_bytes = 0;
     for document in index.documents(Filter::default()) {
-        if !filter.matches(&document.tags) {
+        if !filter.matches(document) {
             continue;
         }
         let path = document.path.as_str();

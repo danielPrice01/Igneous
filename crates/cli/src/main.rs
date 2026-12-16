@@ -15,6 +15,7 @@ use igneous_core::graph::Graph;
 use igneous_core::index::{Diagnostic, Document, Index};
 use igneous_core::labels::Filter;
 use igneous_core::metadata::Value as Metadata;
+use igneous_core::query::DocumentFilter;
 use igneous_core::related;
 use igneous_core::search;
 use igneous_core::workspace::Workspace;
@@ -39,7 +40,7 @@ fn main() -> ExitCode {
             root,
             command,
             options,
-        }) => execute(root, command, options),
+        }) => execute(root, command, *options),
         Err(message) => Err(Failure::new(2, "usage", message)),
     };
     let (status, printed) = match (response, machine || json_in_prefix) {
@@ -177,18 +178,18 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
             let all: Vec<_> = options.all.iter().map(String::as_str).collect();
             let any: Vec<_> = options.any.iter().map(String::as_str).collect();
             let exclude: Vec<_> = options.exclude.iter().map(String::as_str).collect();
-            let filter = Filter {
+            let labels = Filter {
                 all: &all,
                 any: &any,
                 exclude: &exclude,
             };
             if command == Command::Graph {
-                return Ok(graph_report(Graph::filtered(&index, filter)));
+                return Ok(graph_report(Graph::filtered(&index, labels)));
             }
             if command == Command::Tui {
                 tui::run(
                     &workspace,
-                    Graph::filtered(&index, filter),
+                    Graph::filtered(&index, labels),
                     options.no_color,
                     options
                         .editor
@@ -199,17 +200,28 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                 .map_err(Failure::io)?;
                 return Ok((Value::Null, Vec::new()));
             }
+            let authors: Vec<_> = options.authors.iter().map(String::as_str).collect();
+            let filter = DocumentFilter {
+                labels,
+                year: options.year,
+                status: options.status.as_deref(),
+                authors: &authors,
+            };
             if let Some(query) = options.operand.as_deref() {
                 if command == Command::Grep {
-                    let matches =
-                        search::grep(&workspace, &index, query, filter).map_err(Failure::io)?;
+                    let matches = search::grep_with_metadata(&workspace, &index, query, filter)
+                        .map_err(Failure::io)?;
                     return Ok(grep_report(matches));
                 }
-                let documents = search::fuzzy(&index, query, filter)
+                let documents = search::fuzzy_with_metadata(&index, query, filter)
                     .ok_or_else(|| Failure::new(2, "usage", "QUERY must not be empty".into()))?;
                 return Ok(document_report(documents));
             }
-            Ok(document_report(index.documents(filter)))
+            Ok(document_report(
+                index
+                    .documents(Filter::default())
+                    .filter(|document| filter.matches(document)),
+            ))
         }
         Command::Tags => {
             let tags: BTreeSet<_> = index

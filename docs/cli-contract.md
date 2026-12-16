@@ -52,6 +52,19 @@ three to clear filters. Empty result sets are successful. Paths use `/` in
 output; deterministic path ordering compares unmodified UTF-8 bytes. List
 titles fall back to filename stem.
 
+`list`, `search` and `grep` also accept `--year YEAR`, `--status STATUS`,
+and repeatable `--author AUTHOR`. Each option takes one argument; quote
+values containing spaces. With `search` or `grep`, put filters after the
+query. `--year` and `--status` may each appear once. Values for these
+metadata options cannot begin with `--`.
+`YEAR` is a signed 64-bit decimal integer and matches an integer `year`
+field exactly. `STATUS` is a nonblank string and matches the `status`
+field byte-for-byte. `AUTHOR` is a nonempty string without surrounding
+whitespace and matches an exact name in the `authors` list. Every supplied
+author must appear. Comparison is case-sensitive. All requested metadata
+conditions combine with the label filters and the command's search query.
+A missing or malformed field does not match a condition on that field.
+
 `search QUERY` matches titles and workspace-relative paths, including
 extensions. Pass a query containing spaces as one argument and use `--`
 before a query starting with `-`. Surrounding Unicode whitespace is trimmed;

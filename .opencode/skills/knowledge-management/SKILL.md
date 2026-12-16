@@ -70,6 +70,9 @@ igneous tui --help
 --tag-all TAG
 --tag-any TAG
 --exclude-tag TAG
+--year YEAR
+--status STATUS
+--author AUTHOR
 --no-color
 --editor EXE
 --nvim-server ADDR
@@ -88,6 +91,15 @@ positional path starting with `-`. Quote arguments containing spaces.
 rejects any matching label. These conditions combine. Omit all filters to
 clear them and include every note. Both endpoints of a graph edge must match.
 Labels are exact and case-sensitive; `systems/io` does not match `systems`.
+
+`list`, `search`, and `grep` also accept exact metadata filters. `--year YEAR`
+matches an integer year (signed 64-bit decimal); `--status STATUS` matches a
+nonblank workspace-defined status. Each may appear once. Metadata option
+values cannot begin with `--`. Repeat `--author AUTHOR`
+to require every supplied exact author name in the `authors` list; author
+arguments must be nonempty and have no surrounding whitespace. Quote values
+with spaces. These case-sensitive filters combine with each other and with
+label filters. Missing or malformed queried fields do not match.
 
 `search` takes one nonempty Unicode query. Quote spaces and use `--` before
 a query beginning with `-`. Comparison uses Unicode lowercase without accent
@@ -155,7 +167,8 @@ links or citations.
 ### Examples
 
 These are argument vectors for a fixture with `notes/papers/example.md` tagged
-`systems`. Pass each row as separate arguments, or quote the equivalent paths
+`systems`, with year `2024`, status `unread`, and author `Ada Lovelace`.
+Pass each row as separate arguments, or quote the equivalent paths
 when using a shell.
 
 ```json
@@ -169,6 +182,7 @@ when using a shell.
   ["igneous", "--workspace", "notes", "--json", "refresh"],
   ["igneous", "--workspace", "notes", "--json", "tags"],
   ["igneous", "--workspace", "notes", "--json", "list", "--tag-all", "systems"],
+  ["igneous", "--workspace", "notes", "--json", "list", "--year", "2024", "--status", "unread", "--author", "Ada Lovelace", "--tag-all", "systems"],
   ["igneous", "--workspace", "notes", "--json", "search", "example", "--tag-all", "systems"],
   ["igneous", "--workspace", "notes", "--json", "grep", "# Example", "--tag-all", "systems"],
   ["igneous", "--workspace", "notes", "--json", "graph", "--tag-all", "systems"],

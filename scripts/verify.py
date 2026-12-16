@@ -35,6 +35,7 @@ RUST_TESTS = {
     "D01": ("search",),
     "D02": ("grep",),
     "D03": ("labels",),
+    "D04": ("query",),
     "F01": ("cli",),
     "G04": ("cli",),
 }
@@ -225,6 +226,7 @@ def run(selector, directory, feature):
                 "D01": "fuzzy_search_",
                 "D02": "full_text_grep_",
                 "D03": "label_search_",
+                "D04": "metadata_filters_",
             }.get(feature)
             if search_test:
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--test", "cli", search_test, env=env)

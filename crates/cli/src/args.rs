@@ -82,6 +82,7 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
 
 const GLOBAL: &str = "Global options (before COMMAND):\n  --workspace DIR  Select an existing root (default: nearest vault or current directory)\n  --json           Emit one JSON v1 response (default: human output)\n";
 const FILTERS: &str = "Filters (repeatable, default: none):\n  --tag-all TAG    Require every supplied label\n  --tag-any TAG    Require at least one supplied label\n  --exclude-tag TAG  Reject documents with any supplied label\n";
+const METADATA_FILTERS: &str = "\nMetadata filters (combined with label filters):\n  --year YEAR    Match the exact integer publication year\n  --status STATUS  Match the exact reading status\n  --author AUTHOR  Require an exact author name (repeatable; require all)\n";
 
 pub enum Action {
     Help(Option<Command>),
@@ -89,7 +90,7 @@ pub enum Action {
     Workspace {
         root: Option<PathBuf>,
         command: Command,
-        options: Options,
+        options: Box<Options>,
     },
 }
 
@@ -100,6 +101,9 @@ pub struct Options {
     pub all: Vec<String>,
     pub any: Vec<String>,
     pub exclude: Vec<String>,
+    pub year: Option<i64>,
+    pub status: Option<String>,
+    pub authors: Vec<String>,
     pub no_color: bool,
     pub editor: Option<OsString>,
     pub nvim_server: Option<OsString>,
@@ -139,6 +143,9 @@ pub fn help(command: Option<Command>) -> String {
             ) {
                 text.push('\n');
                 text.push_str(FILTERS);
+            }
+            if supports_metadata_filters(command) {
+                text.push_str(METADATA_FILTERS);
             }
             if command == Command::Tui {
                 text.push_str(
@@ -260,6 +267,42 @@ pub fn parse(
                     Some("--tag-all") => &mut options.all,
                     Some("--tag-any") => &mut options.any,
                     Some("--exclude-tag") => &mut options.exclude,
+                    Some(flag @ ("--year" | "--status" | "--author")) => {
+                        if !supports_metadata_filters(command) {
+                            return Err(format!(
+                                "{flag} is only supported by list, search and grep"
+                            ));
+                        }
+                        let value = arguments
+                            .next()
+                            .and_then(|value| value.into_string().ok())
+                            .filter(|value| !value.starts_with("--") && !value.trim().is_empty())
+                            .ok_or_else(|| {
+                                format!(
+                                    "{flag} requires a nonempty Unicode value not starting with --"
+                                )
+                            })?;
+                        match flag {
+                            "--year" if options.year.is_none() => {
+                                options.year = Some(
+                                    value
+                                        .parse()
+                                        .map_err(|_| "--year requires a signed 64-bit integer")?,
+                                );
+                            }
+                            "--status" if options.status.is_none() => options.status = Some(value),
+                            "--author" => {
+                                if value.trim() != value {
+                                    return Err(
+                                        "--author must not have surrounding whitespace".into()
+                                    );
+                                }
+                                options.authors.push(value);
+                            }
+                            _ => return Err(format!("{flag} may only be supplied once")),
+                        }
+                        continue;
+                    }
                     Some("--no-color") if command == Command::Tui && !options.no_color => {
                         options.no_color = true;
                         continue;
@@ -284,6 +327,8 @@ pub fn parse(
                     _ => {
                         return Err(if command == Command::Tui {
                             "invalid tui option; use tui --help".into()
+                        } else if supports_metadata_filters(command) {
+                            format!("invalid {name} option; use {name} --help")
                         } else {
                             format!("{name} accepts only --tag-all, --tag-any and --exclude-tag")
                         });
@@ -325,8 +370,12 @@ pub fn parse(
     Ok(Action::Workspace {
         root,
         command,
-        options,
+        options: Box::new(options),
     })
+}
+
+fn supports_metadata_filters(command: Command) -> bool {
+    matches!(command, Command::List | Command::Search | Command::Grep)
 }
 
 fn note_id(path: &Path) -> Result<String, String> {

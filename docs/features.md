@@ -39,10 +39,10 @@ Baseline: `3a90f65`, before integration of parallel Phase 0 work. Requirements r
 | C11 | M | 6 | Graph | C05, C06 | Identify orphans by documented edge semantics; test isolated, incoming-only, outgoing-only and self-linked notes. | Open |
 | C12 | M | 6 | Graph | C04 | Apply configurable depth and neighborhood bounds deterministically on cyclic/high-degree graphs; validate invalid limits. | Open |
 | C13 | M | 6 | Graph Presentation | C01, D11 | Show unresolved links distinct from resolved nodes; verify missing/ambiguous states and refresh after repair. | Open |
-| D01 | E | 4 | Search | B05 | Fuzzy title/path results with stable ties; test Unicode, spaces, empty query, equal titles and no hits. | Open |
-| D02 | E | 4 | Search | B05 | Full text yields correct document and line; test repeated matches, Unicode, CRLF, large files and external updates. | Open |
-| D03 | E | 4 | Search | B03, B05 | Find labels in indexed notes; test unknown, repeated and nested labels, and results after refresh. | Open |
-| D04 | H | 4 | Query | B04, B05, D01, D02, D03 | Parse documented year/status/author/tag combinations; verify quoting, missing fields, invalid syntax diagnostics and predictable results. | Open |
+| D01 | E | 4 | Search | B05 | Fuzzy title/path results with stable ties; test Unicode, spaces, empty query, equal titles and no hits. | Implemented in `40c928d`; `rust D01`, both macOS lanes and independent review passed. |
+| D02 | E | 4 | Search | B05 | Full text yields correct document and line; test repeated matches, Unicode, CRLF, large files and external updates. | Implemented in `1650748`; `rust D02`, both macOS lanes and independent review passed. |
+| D03 | E | 4 | Search | B03, B05 | Find labels in indexed notes; test unknown, repeated and nested labels, and results after refresh. | CLI coverage in `c2e6a13`; `rust D03`, both macOS lanes and independent review passed. Editor pickers remain under G02. |
+| D04 | H | 4 | Query | B04, B05, D01, D02, D03 | Parse documented year/status/author/tag combinations; verify quoting, missing fields, invalid syntax diagnostics and predictable results. | Implemented for CLI `list`, `search` and `grep`; `rust D04`, recursive CLI help/examples, both macOS lanes, pinned owner checks, Linux/Windows cross-target compilation and independent review passed. |
 | D05 | H | 4 | Navigation | C05, D01 | Offer resolvable document completions without replacing other providers; test ambiguous paths, optional provider absence and load order. | Open |
 | D06 | H | 4 | Navigation | C05, D05 | Complete headings in target document; test repeated/Unicode anchors, absent heading and stale index. | Open |
 | D07 | H | 4 | Navigation | C05 | Open linked note at heading; ambiguity or missing target leaves editing intact. Check paths with spaces and no default mapping override. | Open |

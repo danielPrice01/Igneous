@@ -52,6 +52,117 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn metadata_filters_combine_with_labels_and_text_search() {
+    let fixture = Fixture::new();
+    let expected = "---\ntitle: Wind Lab\nyear: 2024\nstatus: to review\nauthors: [Ada Lovelace, René Dubois]\ntags: [paper]\n---\nWind data\n";
+    fs::write(fixture.0.join("paper.md"), expected).unwrap();
+    for (path, year, status, authors, tags) in [
+        (
+            "wrong-year.md",
+            "2023",
+            "to review",
+            "[Ada Lovelace, René Dubois]",
+            "[paper]",
+        ),
+        (
+            "string-year.md",
+            "'2024'",
+            "to review",
+            "[Ada Lovelace, René Dubois]",
+            "[paper]",
+        ),
+        (
+            "wrong-status.md",
+            "2024",
+            "To Review",
+            "[Ada Lovelace, René Dubois]",
+            "[paper]",
+        ),
+        (
+            "one-author.md",
+            "2024",
+            "to review",
+            "[Ada Lovelace]",
+            "[paper]",
+        ),
+        (
+            "bad-authors.md",
+            "2024",
+            "to review",
+            "[Ada Lovelace, René Dubois, 7]",
+            "[paper]",
+        ),
+        (
+            "wrong-tag.md",
+            "2024",
+            "to review",
+            "[Ada Lovelace, René Dubois]",
+            "[draft]",
+        ),
+    ] {
+        fs::write(
+            fixture.0.join(path),
+            format!("---\ntitle: Wind Lab\nyear: {year}\nstatus: {status}\nauthors: {authors}\ntags: {tags}\n---\nWind data\n"),
+        )
+        .unwrap();
+    }
+    fs::write(fixture.0.join("missing.md"), "Wind data\n").unwrap();
+    let filters = [
+        "--year",
+        "2024",
+        "--status",
+        "to review",
+        "--author",
+        "Ada Lovelace",
+        "--author",
+        "René Dubois",
+        "--tag-all",
+        "paper",
+    ];
+    for mut args in [vec!["list"], vec!["search", "wind"]] {
+        args.extend(filters);
+        assert_eq!(
+            fixture.machine(0, &args),
+            json!({"documents":[{"path":"paper.md","title":"Wind Lab","tags":["paper"]}]})
+        );
+    }
+    let mut args = vec!["grep", "Wind data"];
+    args.extend(filters);
+    assert_eq!(
+        fixture.machine(0, &args),
+        json!({"matches":[{"path":"paper.md","line":8,"text":"Wind data"}]})
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("paper.md")).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn metadata_filters_diagnose_invalid_arguments() {
+    let fixture = Fixture::new();
+    for (args, expected) in [
+        (&["list", "--year", "twenty"][..], "--year"),
+        (&["list", "--year", "9223372036854775808"], "--year"),
+        (&["list", "--year", "1", "--year", "2"], "only"),
+        (&["list", "--status", "unread", "--status", "read"], "only"),
+        (&["search", "wind", "--author", ""], "--author"),
+        (&["grep", "wind", "--status"], "--status"),
+        (&["list", "--status", "--author"], "--status requires"),
+        (&["list", "--author", "--year"], "--author requires"),
+        (&["list", "--typo"], "list --help"),
+        (&["graph", "--year", "2024"], "--year"),
+    ] {
+        let error = fixture.machine(2, args);
+        assert_eq!(error["code"], "usage");
+        assert!(
+            error["message"].as_str().unwrap().contains(expected),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn full_text_grep_returns_literal_lines_and_observes_changes() {
     let fixture = Fixture::new();
     let original = "---\r\ntags: [paper, systems]\r\n---\r\n# Δ[x]  Δ[x]\r\nδ[x]\r\nliteral Δ[x]";
@@ -370,7 +481,7 @@ fn skill_inventory_matches_recursive_help_and_examples_run() {
     fs::create_dir_all(fixture.0.join("notes/papers")).unwrap();
     fs::write(
         fixture.0.join("notes/papers/example.md"),
-        "---\ntags: [systems]\n---\n# Example",
+        "---\ntags: [systems]\nyear: 2024\nstatus: unread\nauthors: [Ada Lovelace]\n---\n# Example",
     )
     .unwrap();
     // Git may check out Markdown with CRLF. Exercise both line endings

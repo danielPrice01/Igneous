@@ -6,6 +6,7 @@ pub mod index;
 pub mod labels;
 pub mod links;
 pub mod metadata;
+pub mod query;
 pub mod related;
 pub mod search;
 mod unicode_marks;
