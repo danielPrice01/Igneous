@@ -532,6 +532,65 @@ fn read_only_workflow_filters_inspects_validates_and_refreshes() {
 }
 
 #[test]
+fn label_search_tracks_exact_nested_tags_across_refresh() {
+    let fixture = Fixture::new();
+    let note = fixture.0.join("nested.md");
+    fs::write(fixture.0.join("base.md"), "---\ntags: [systems]\n---\n").unwrap();
+    fs::write(&note, "---\ntags: [systems/io, systems/io]\n---\n").unwrap();
+    assert_eq!(
+        fixture.machine(0, &["tags"]),
+        json!({"tags":["systems","systems/io"]})
+    );
+    assert_eq!(
+        fixture.machine(
+            0,
+            &[
+                "list",
+                "--tag-all",
+                "systems/io",
+                "--tag-all",
+                "systems/io",
+                "--tag-any",
+                "unknown",
+                "--tag-any",
+                "systems/io",
+                "--tag-any",
+                "systems/io",
+            ],
+        ),
+        json!({"documents":[{"path":"nested.md","title":"nested","tags":["systems/io"]}]})
+    );
+    assert_eq!(
+        fixture.machine(0, &["list", "--tag-all", "systems"]),
+        json!({"documents":[{"path":"base.md","title":"base","tags":["systems"]}]})
+    );
+    assert_eq!(
+        fixture.machine(0, &["list", "--tag-any", "unknown"]),
+        json!({"documents":[]})
+    );
+
+    let replacement = "---\ntags: [systems/storage]\n---\n";
+    let swap = fixture.0.join("swap.tmp");
+    fs::write(&swap, replacement).unwrap();
+    fs::remove_file(&note).unwrap();
+    fs::rename(swap, &note).unwrap();
+    assert_eq!(fixture.machine(0, &["refresh"]), json!({"documents":2}));
+    assert_eq!(
+        fixture.machine(0, &["tags"]),
+        json!({"tags":["systems","systems/storage"]})
+    );
+    assert_eq!(
+        fixture.machine(0, &["list", "--tag-all", "systems/io"]),
+        json!({"documents":[]})
+    );
+    assert_eq!(
+        fixture.machine(0, &["list", "--tag-all", "systems/storage"]),
+        json!({"documents":[{"path":"nested.md","title":"nested","tags":["systems/storage"]}]})
+    );
+    assert_eq!(fs::read_to_string(note).unwrap(), replacement);
+}
+
+#[test]
 fn graph_filters_a_directed_snapshot_without_changing_notes() {
     let fixture = Fixture::new();
     let empty = json!({"nodes":[],"edges":[]});

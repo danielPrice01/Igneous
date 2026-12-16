@@ -34,6 +34,7 @@ RUST_TESTS = {
     "C09": ("related",),
     "D01": ("search",),
     "D02": ("grep",),
+    "D03": ("labels",),
     "F01": ("cli",),
     "G04": ("cli",),
 }
@@ -220,7 +221,11 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "workspace::", env=env)
             if feature == "B06":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "watch::", env=env)
-            search_test = {"D01": "fuzzy_search_", "D02": "full_text_grep_"}.get(feature)
+            search_test = {
+                "D01": "fuzzy_search_",
+                "D02": "full_text_grep_",
+                "D03": "label_search_",
+            }.get(feature)
             if search_test:
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--test", "cli", search_test, env=env)
             return
