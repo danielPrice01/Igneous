@@ -52,6 +52,82 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn full_text_grep_returns_literal_lines_and_observes_changes() {
+    let fixture = Fixture::new();
+    let original = "---\r\ntags: [paper, systems]\r\n---\r\n# Δ[x]  Δ[x]\r\nδ[x]\r\nliteral Δ[x]";
+    let source = fixture.0.join("a note.md");
+    fs::write(&source, original).unwrap();
+    fs::write(
+        fixture.0.join("b.md"),
+        "---\ntags: [paper, lab, archived]\n---\nΔ[x]",
+    )
+    .unwrap();
+    fs::write(fixture.0.join("c.md"), "Δ[x]").unwrap();
+    assert_eq!(
+        fixture.machine(0, &["grep", "Δ[x]"]),
+        json!({"matches":[
+            {"path":"a note.md","line":4,"text":"# Δ[x]  Δ[x]"},
+            {"path":"a note.md","line":6,"text":"literal Δ[x]"},
+            {"path":"b.md","line":4,"text":"Δ[x]"},
+            {"path":"c.md","line":1,"text":"Δ[x]"}
+        ]})
+    );
+    assert_eq!(
+        fixture.machine(0, &["grep", "  "])["matches"],
+        json!([{"path":"a note.md","line":4,"text":"# Δ[x]  Δ[x]"}])
+    );
+    let filtered = fixture.machine(
+        0,
+        &[
+            "grep",
+            "Δ[x]",
+            "--tag-all",
+            "paper",
+            "--tag-any",
+            "systems",
+            "--tag-any",
+            "lab",
+            "--exclude-tag",
+            "archived",
+        ],
+    );
+    assert_eq!(
+        filtered["matches"],
+        json!([
+            {"path":"a note.md","line":4,"text":"# Δ[x]  Δ[x]"},
+            {"path":"a note.md","line":6,"text":"literal Δ[x]"}
+        ])
+    );
+    assert_eq!(fs::read_to_string(&source).unwrap(), original);
+    fs::write(&source, "after edit\n\n-literal Δ[x]\n").unwrap();
+    assert_eq!(
+        fixture.machine(0, &["grep", "--", "-literal"])["matches"],
+        json!([{"path":"a note.md","line":3,"text":"-literal Δ[x]"}])
+    );
+    let human = fixture.cli(&["grep", "--", "-literal"]);
+    assert!(human.status.success());
+    assert_eq!(human.stdout, "a note.md:3:-literal Δ[x]\n".as_bytes());
+    assert_eq!(
+        fixture.machine(0, &["grep", "missing"])["matches"],
+        json!([])
+    );
+    for args in [&["grep"][..], &["grep", ""], &["grep", "--"]] {
+        assert_eq!(fixture.machine(2, args)["code"], "usage");
+    }
+}
+
+#[test]
+fn full_text_grep_reports_source_limits_without_partial_success() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("a.md"), "hit\n").unwrap();
+    let problematic = fixture.0.join("b.md");
+    fs::write(&problematic, vec![b'x'; 8 * 1024 * 1024 + 1]).unwrap();
+    assert_eq!(fixture.machine(3, &["grep", "hit"])["code"], "io");
+    fs::write(&problematic, b"hit\n\xff").unwrap();
+    assert_eq!(fixture.machine(3, &["grep", "hit"])["code"], "io");
+}
+
+#[test]
 fn fuzzy_search_ranks_titles_and_paths_and_reuses_label_filters() {
     let fixture = Fixture::new();
     let exact = "---\ntitle: Wind Lab\ntags: [paper, systems]\n---\n# Body";
@@ -353,8 +429,12 @@ fn unreadable_notes_make_workspace_wide_results_fail() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new();
     let note = fixture.0.join("locked.md");
-    fs::write(&note, "# Locked").unwrap();
-    fs::write(fixture.0.join("source.md"), "[locked](locked.md)").unwrap();
+    fs::write(&note, "---\ntags: [archived]\n---\n# Locked").unwrap();
+    fs::write(
+        fixture.0.join("source.md"),
+        "---\ntags: [paper]\n---\n[locked](locked.md)",
+    )
+    .unwrap();
     fs::set_permissions(&note, fs::Permissions::from_mode(0o000)).unwrap();
     // Privileged test runners may still be able to read mode-000 files.
     if fs::read(&note).is_err() {
@@ -363,6 +443,10 @@ fn unreadable_notes_make_workspace_wide_results_fail() {
         }
         assert_eq!(fixture.machine(3, &["inspect", "locked.md"])["code"], "io");
         assert_eq!(fixture.machine(3, &["related", "source.md"])["code"], "io");
+        assert_eq!(
+            fixture.machine(3, &["grep", "locked", "--tag-all", "paper"])["code"],
+            "io"
+        );
         assert_eq!(fixture.machine(4, &["doctor"])["code"], "failed_check");
     }
 }

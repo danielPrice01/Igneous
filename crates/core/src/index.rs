@@ -8,7 +8,7 @@ use crate::links::{Links, ParsedNote};
 use crate::metadata::{self, Metadata, Value};
 use crate::workspace::{read_document, Workspace};
 
-const MAX_DOCUMENT_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_DOCUMENT_BYTES: u64 = 8 * 1024 * 1024;
 
 /// A note's portable identifier and its available decoded metadata.
 #[derive(Debug, PartialEq)]

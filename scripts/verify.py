@@ -33,6 +33,7 @@ RUST_TESTS = {
     "C08": ("graph",),
     "C09": ("related",),
     "D01": ("search",),
+    "D02": ("grep",),
     "F01": ("cli",),
     "G04": ("cli",),
 }
@@ -219,8 +220,9 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "workspace::", env=env)
             if feature == "B06":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "watch::", env=env)
-            if feature == "D01":
-                check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--test", "cli", "fuzzy_search_", env=env)
+            search_test = {"D01": "fuzzy_search_", "D02": "full_text_grep_"}.get(feature)
+            if search_test:
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--test", "cli", search_test, env=env)
             return
         for binary in ("rustc", "cargo"):
             version(binary, rf"{binary} (\d+\.\d+\.\d+).*", (1, 85, 0), os.getenv("VERIFY_RUST"))

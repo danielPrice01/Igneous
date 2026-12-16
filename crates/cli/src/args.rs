@@ -7,6 +7,7 @@ pub enum Command {
     Refresh,
     List,
     Search,
+    Grep,
     Graph,
     Tags,
     Inspect,
@@ -39,6 +40,12 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
         "search",
         " QUERY [FILTER ...]",
         "Find notes by fuzzy title or path",
+    ),
+    (
+        Command::Grep,
+        "grep",
+        " TEXT [FILTER ...]",
+        "Find lines containing literal text in notes",
     ),
     (
         Command::Graph,
@@ -88,8 +95,8 @@ pub enum Action {
 
 #[derive(Default)]
 pub struct Options {
-    pub path: Option<String>,
-    pub query: Option<String>,
+    /// The command's validated positional path or query, when supplied.
+    pub operand: Option<String>,
     pub all: Vec<String>,
     pub any: Vec<String>,
     pub exclude: Vec<String>,
@@ -123,9 +130,12 @@ pub fn help(command: Option<Command>) -> String {
             if command == Command::Search {
                 text.push_str("\nQUERY is one nonempty Unicode title or path query. Use -- before a QUERY starting with -.\n");
             }
+            if command == Command::Grep {
+                text.push_str("\nTEXT is one nonempty, case-sensitive Unicode literal. Use -- before TEXT starting with -.\n");
+            }
             if matches!(
                 command,
-                Command::List | Command::Search | Command::Graph | Command::Tui
+                Command::List | Command::Search | Command::Grep | Command::Graph | Command::Tui
             ) {
                 text.push('\n');
                 text.push_str(FILTERS);
@@ -211,26 +221,39 @@ pub fn parse(
         return Ok(Action::Help(Some(command)));
     }
     match command {
-        Command::List | Command::Search | Command::Graph | Command::Tui => {
+        Command::List | Command::Search | Command::Grep | Command::Graph | Command::Tui => {
             if command == Command::Tui && *machine {
                 return Err("tui does not support --json".into());
             }
-            if command == Command::Search {
-                let first = arguments.next().ok_or("search requires QUERY")?;
+            if matches!(command, Command::Search | Command::Grep) {
+                let label = if command == Command::Search {
+                    "QUERY"
+                } else {
+                    "TEXT"
+                };
+                let first = arguments
+                    .next()
+                    .ok_or_else(|| format!("{name} requires {label}"))?;
                 let explicit = first == "--";
                 let query = if explicit {
-                    arguments.next().ok_or("-- requires QUERY")?
+                    arguments
+                        .next()
+                        .ok_or_else(|| format!("-- requires {label}"))?
                 } else {
                     first
                 };
-                let query = query.into_string().map_err(|_| "QUERY must be Unicode")?;
+                let query = query
+                    .into_string()
+                    .map_err(|_| format!("{label} must be Unicode"))?;
                 if !explicit && query.starts_with('-') {
-                    return Err("unexpected option; use -- before a QUERY starting with -".into());
+                    return Err(format!(
+                        "unexpected option; use -- before {label} starting with -"
+                    ));
                 }
-                if query.trim().is_empty() {
-                    return Err("QUERY must not be empty".into());
+                if query.is_empty() || (command == Command::Search && query.trim().is_empty()) {
+                    return Err(format!("{label} must not be empty"));
                 }
-                options.query = Some(query);
+                options.operand = Some(query);
             }
             while let Some(flag) = arguments.next() {
                 let values = match flag.to_str() {
@@ -289,7 +312,7 @@ pub fn parse(
                 if !explicit && text.starts_with('-') {
                     return Err("unexpected option; use -- before a PATH starting with -".into());
                 }
-                options.path = Some(note_id(Path::new(text))?);
+                options.operand = Some(note_id(Path::new(text))?);
             } else if matches!(command, Command::Inspect | Command::Related) {
                 return Err(format!("{name} requires PATH"));
             }

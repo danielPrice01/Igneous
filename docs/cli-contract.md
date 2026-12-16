@@ -5,7 +5,7 @@ separate argv elements, including for paths containing spaces. The executable
 is `igneous`; there are no aliases or implicit TUI. Build from source with
 `cargo build --locked -p igneous`.
 
-The grammar includes planned commands, identified in the separate table below.
+The grammar lists the implemented commands.
 
 ```text
 igneous --version
@@ -37,6 +37,7 @@ and cannot escape. Use `--` before a note path starting with a hyphen.
 | `refresh` | `documents`: integer count after a fresh complete scan; no persistent effect on editor sessions |
 | `list` | `documents`: array of `{path,title,tags}` ordered by relative path |
 | `search` | `documents`: same rows as `list`, ordered by fuzzy title/path relevance |
+| `grep` | `matches`: one `{path,line,text}` row per matching line, ordered by bytewise path then one-based line |
 | `graph` | `nodes`: array of relative paths; `edges`: array of unique directed `{from,to}` pairs between retained nodes |
 | `tags` | `tags`: array of distinct label strings in bytewise UTF-8 order |
 | `inspect` | `path`, `metadata` (object or null), `diagnostics` as in [note format](metadata.md) |
@@ -44,7 +45,7 @@ and cannot escape. Use `--` before a note path starting with a hyphen.
 | `validate` | `diagnostics` for one note or all notes; an empty array is valid |
 | `tui` | Interactive read-only document list, graph and plain Markdown preview; no machine output mode |
 
-`list`, `search`, `graph` and `tui` accept `--tag-all TAG`, `--tag-any TAG`, and `--exclude-tag TAG`.
+`list`, `search`, `grep`, `graph` and `tui` accept `--tag-all TAG`, `--tag-any TAG`, and `--exclude-tag TAG`.
 Each takes one exact, case-sensitive label and may repeat. Require every
 all-label, at least one any-label if supplied, and no excluded label. Omit all
 three to clear filters. Empty result sets are successful. Paths use `/` in
@@ -61,6 +62,20 @@ then a contiguous substring, then an ordered subsequence. The best title or
 path match supplies the rank; at the same quality, titles precede paths.
 Remaining ties are sorted by bytewise path. No matches succeeds with an
 empty `documents` array. This command does not search note contents.
+
+`grep TEXT` searches note source, including frontmatter, for a case-sensitive
+literal substring. Pass a query with spaces as one argument; use `--` before
+a query starting with `-`. `TEXT` must be nonempty Unicode. Spaces are
+significant, and no regex, case folding or Unicode normalization is applied.
+The same line is returned once even if it contains several occurrences.
+`text` is the original line without its LF or CRLF terminator. The human
+format is `path:line:text`. No matches succeeds with an empty `matches`
+array. The command indexes paths and labels, then reads the selected notes
+for their current source text. A read failure during the initial index fails
+the command even with filters: the unreadable note's labels are unknown.
+Each selected note must be readable UTF-8 and at most 8 MiB. More than
+100,000 results or more than 16 MiB of combined
+result path and text bytes yields an `io` error (exit 3) instead of partial results.
 
 `graph` includes isolated notes. Edges represent resolved explicit links and
 are ordered by `from` path then `to` path. Both endpoints must match the
@@ -118,14 +133,7 @@ Windows batch wrappers are not supported as editor executables.
 this mode. It preserves existing unsaved edits by opening a new tab when
 the current buffer is modified. No server is discovered automatically.
 
-Full-text grep, backlinks and duplicate detection are not public CLI commands
-in this slice.
-
-| Planned command | Proposed success `data` or behavior |
-| --- | --- |
-| `grep` | `matches`: array of `{path,line,text}` for case-sensitive literal substrings, ordered by path then 1-based line |
-
-Planned grep text must be nonempty.
+Backlinks and duplicate detection are not public CLI commands in this slice.
 
 ## Machine output v1
 

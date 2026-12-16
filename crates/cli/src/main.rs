@@ -132,7 +132,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
     let current = std::env::current_dir().map_err(Failure::io)?;
     let workspace = Workspace::resolve(&current, root.as_deref(), None).map_err(Failure::io)?;
     let single_note = match command {
-        Command::Inspect | Command::Validate => options.path.as_deref(),
+        Command::Inspect | Command::Validate => options.operand.as_deref(),
         _ => None,
     };
     let snapshot = Index::build(&workspace, &[]).and_then(|index| {
@@ -173,7 +173,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                 vec![format!("{count} documents")],
             ))
         }
-        Command::List | Command::Search | Command::Graph | Command::Tui => {
+        Command::List | Command::Search | Command::Grep | Command::Graph | Command::Tui => {
             let all: Vec<_> = options.all.iter().map(String::as_str).collect();
             let any: Vec<_> = options.any.iter().map(String::as_str).collect();
             let exclude: Vec<_> = options.exclude.iter().map(String::as_str).collect();
@@ -199,7 +199,12 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                 .map_err(Failure::io)?;
                 return Ok((Value::Null, Vec::new()));
             }
-            if let Some(query) = options.query.as_deref() {
+            if let Some(query) = options.operand.as_deref() {
+                if command == Command::Grep {
+                    let matches =
+                        search::grep(&workspace, &index, query, filter).map_err(Failure::io)?;
+                    return Ok(grep_report(matches));
+                }
                 let documents = search::fuzzy(&index, query, filter)
                     .ok_or_else(|| Failure::new(2, "usage", "QUERY must not be empty".into()))?;
                 return Ok(document_report(documents));
@@ -215,10 +220,26 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
         }
         Command::Related => related_report(
             &index,
-            options.path.as_deref().expect("related requires PATH"),
+            options.operand.as_deref().expect("related requires PATH"),
         ),
-        Command::Inspect | Command::Validate => inspect(&index, command, options.path.as_deref()),
+        Command::Inspect | Command::Validate => {
+            inspect(&index, command, options.operand.as_deref())
+        }
     }
+}
+
+fn grep_report(matches: Vec<search::LineMatch<'_>>) -> Report {
+    let (matches, lines): (Vec<_>, Vec<_>) = matches
+        .into_iter()
+        .map(|hit| {
+            let line = format!("{}:{}:{}", hit.path, hit.line, hit.text);
+            (
+                json!({"path":hit.path,"line":hit.line,"text":hit.text}),
+                line,
+            )
+        })
+        .unzip();
+    (json!({"matches":matches}), lines)
 }
 
 fn document_report<'a>(documents: impl IntoIterator<Item = &'a Document>) -> Report {
