@@ -7,6 +7,7 @@ pub mod labels;
 pub mod links;
 pub mod metadata;
 pub mod related;
+pub mod search;
 mod unicode_marks;
 pub mod watch;
 pub mod workspace;

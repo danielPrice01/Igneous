@@ -36,6 +36,7 @@ and cannot escape. Use `--` before a note path starting with a hyphen.
 | `doctor` | `checks`: array of `{name,ok,message}` for relevant local capabilities |
 | `refresh` | `documents`: integer count after a fresh complete scan; no persistent effect on editor sessions |
 | `list` | `documents`: array of `{path,title,tags}` ordered by relative path |
+| `search` | `documents`: same rows as `list`, ordered by fuzzy title/path relevance |
 | `graph` | `nodes`: array of relative paths; `edges`: array of unique directed `{from,to}` pairs between retained nodes |
 | `tags` | `tags`: array of distinct label strings in bytewise UTF-8 order |
 | `inspect` | `path`, `metadata` (object or null), `diagnostics` as in [note format](metadata.md) |
@@ -43,12 +44,23 @@ and cannot escape. Use `--` before a note path starting with a hyphen.
 | `validate` | `diagnostics` for one note or all notes; an empty array is valid |
 | `tui` | Interactive read-only document list, graph and plain Markdown preview; no machine output mode |
 
-`list`, `graph` and `tui` accept `--tag-all TAG`, `--tag-any TAG`, and `--exclude-tag TAG`.
+`list`, `search`, `graph` and `tui` accept `--tag-all TAG`, `--tag-any TAG`, and `--exclude-tag TAG`.
 Each takes one exact, case-sensitive label and may repeat. Require every
 all-label, at least one any-label if supplied, and no excluded label. Omit all
 three to clear filters. Empty result sets are successful. Paths use `/` in
 output; deterministic path ordering compares unmodified UTF-8 bytes. List
 titles fall back to filename stem.
+
+`search QUERY` matches titles and workspace-relative paths, including
+extensions. Pass a query containing spaces as one argument and use `--`
+before a query starting with `-`. Surrounding Unicode whitespace is trimmed;
+an empty result after trimming is a usage error. Queries and candidates are
+lowercased with Unicode rules; internal spaces remain literal, and accents
+and normalization forms remain distinct. An exact match outranks a prefix,
+then a contiguous substring, then an ordered subsequence. The best title or
+path match supplies the rank; at the same quality, titles precede paths.
+Remaining ties are sorted by bytewise path. No matches succeeds with an
+empty `documents` array. This command does not search note contents.
 
 `graph` includes isolated notes. Edges represent resolved explicit links and
 are ordered by `from` path then `to` path. Both endpoints must match the
@@ -106,15 +118,14 @@ Windows batch wrappers are not supported as editor executables.
 this mode. It preserves existing unsaved edits by opening a new tab when
 the current buffer is modified. No server is discovered automatically.
 
-Search, grep, backlinks and duplicate detection are not public CLI commands
+Full-text grep, backlinks and duplicate detection are not public CLI commands
 in this slice.
 
 | Planned command | Proposed success `data` or behavior |
 | --- | --- |
-| `search` | `documents`: same rows as list, fuzzy title/path matches in descending relevance then path order |
 | `grep` | `matches`: array of `{path,line,text}` for case-sensitive literal substrings, ordered by path then 1-based line |
 
-Planned search queries and grep text must be nonempty.
+Planned grep text must be nonempty.
 
 ## Machine output v1
 

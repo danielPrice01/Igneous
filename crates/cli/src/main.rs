@@ -12,10 +12,11 @@ use std::process::ExitCode;
 
 use args::{Action, Command, Options};
 use igneous_core::graph::Graph;
-use igneous_core::index::{Diagnostic, Index};
+use igneous_core::index::{Diagnostic, Document, Index};
 use igneous_core::labels::Filter;
 use igneous_core::metadata::Value as Metadata;
 use igneous_core::related;
+use igneous_core::search;
 use igneous_core::workspace::Workspace;
 use serde_json::{json, Value};
 
@@ -172,7 +173,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                 vec![format!("{count} documents")],
             ))
         }
-        Command::List | Command::Graph | Command::Tui => {
+        Command::List | Command::Search | Command::Graph | Command::Tui => {
             let all: Vec<_> = options.all.iter().map(String::as_str).collect();
             let any: Vec<_> = options.any.iter().map(String::as_str).collect();
             let exclude: Vec<_> = options.exclude.iter().map(String::as_str).collect();
@@ -198,16 +199,12 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                 .map_err(Failure::io)?;
                 return Ok((Value::Null, Vec::new()));
             }
-            let (documents, lines): (Vec<_>, Vec<_>) = index
-                .documents(filter)
-                .map(|doc| {
-                    (
-                        json!({"path":doc.path,"title":doc.title,"tags":doc.tags}),
-                        format!("{}  {}", doc.path, doc.title),
-                    )
-                })
-                .unzip();
-            Ok((json!({"documents":documents}), lines))
+            if let Some(query) = options.query.as_deref() {
+                let documents = search::fuzzy(&index, query, filter)
+                    .ok_or_else(|| Failure::new(2, "usage", "QUERY must not be empty".into()))?;
+                return Ok(document_report(documents));
+            }
+            Ok(document_report(index.documents(filter)))
         }
         Command::Tags => {
             let tags: BTreeSet<_> = index
@@ -222,6 +219,19 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
         ),
         Command::Inspect | Command::Validate => inspect(&index, command, options.path.as_deref()),
     }
+}
+
+fn document_report<'a>(documents: impl IntoIterator<Item = &'a Document>) -> Report {
+    let (documents, lines): (Vec<_>, Vec<_>) = documents
+        .into_iter()
+        .map(|doc| {
+            (
+                json!({"path":doc.path,"title":doc.title,"tags":doc.tags}),
+                format!("{}  {}", doc.path, doc.title),
+            )
+        })
+        .unzip();
+    (json!({"documents":documents}), lines)
 }
 
 fn graph_report(graph: Graph<'_>) -> Report {

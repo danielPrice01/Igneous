@@ -52,6 +52,104 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn fuzzy_search_ranks_titles_and_paths_and_reuses_label_filters() {
+    let fixture = Fixture::new();
+    let exact = "---\ntitle: Wind Lab\ntags: [paper, systems]\n---\n# Body";
+    for (path, source) in [
+        (
+            "a.md",
+            "---\ntitle: Wind Lab\ntags: [paper, systems, archived]\n---",
+        ),
+        ("b.md", exact),
+        ("z.md", "---\ntitle: Wind Laboratory\ntags: [paper]\n---"),
+        (
+            "d.md",
+            "---\ntitle: An Early Wind Lab\ntags: [systems]\n---",
+        ),
+        ("e.md", "---\ntitle: Western Indoor Laboratory\n---"),
+        ("greek.md", "---\ntitle: Δέλτα Lab\n---"),
+        ("wind lab.md", "---\ntitle: Other\ntags: [paper, lab]\n---"),
+    ] {
+        fs::write(fixture.0.join(path), source).unwrap();
+    }
+    let result = fixture.machine(0, &["search", "  WIND LAB  "]);
+    let rows = result["documents"].as_array().unwrap();
+    let paths: Vec<_> = rows
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        ["a.md", "b.md", "z.md", "wind lab.md", "d.md", "e.md"]
+    );
+    assert_eq!(
+        rows[1],
+        json!({"path":"b.md","title":"Wind Lab","tags":["paper","systems"]})
+    );
+    let filtered = fixture.machine(
+        0,
+        &[
+            "search",
+            "wind lab",
+            "--tag-all",
+            "paper",
+            "--tag-any",
+            "systems",
+            "--tag-any",
+            "lab",
+            "--exclude-tag",
+            "archived",
+        ],
+    );
+    let paths: Vec<_> = filtered["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["b.md", "wind lab.md"]);
+    assert_eq!(
+        fixture.machine(0, &["search", "ΔΈΛΤΑ LAB"])["documents"][0]["path"],
+        "greek.md"
+    );
+    assert_eq!(
+        fixture.machine(0, &["search", "zzzz"])["documents"],
+        json!([])
+    );
+    assert_eq!(
+        fixture.machine(0, &["search", "--", "-prefix", "--tag-all", "paper"])["documents"],
+        json!([])
+    );
+    for args in [
+        &["search"][..],
+        &["search", "\u{2003}"],
+        &["search", "--"],
+        &["search", "--tag-all", "paper"],
+    ] {
+        assert_eq!(fixture.machine(2, args)["code"], "usage");
+    }
+    assert_eq!(fs::read_to_string(fixture.0.join("b.md")).unwrap(), exact);
+}
+
+#[cfg(unix)]
+#[test]
+fn fuzzy_search_rejects_non_unicode_queries() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+    let fixture = Fixture::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_igneous"))
+        .current_dir(&fixture.0)
+        .args(["--json", "search"])
+        .arg(OsString::from_vec(vec![0xff]))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty());
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["error"]["message"], "QUERY must be Unicode");
+}
+
+#[test]
 fn related_ranks_notes_and_explains_distinct_evidence() {
     let fixture = Fixture::new();
     for (path, text) in [

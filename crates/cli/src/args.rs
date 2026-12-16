@@ -6,6 +6,7 @@ pub enum Command {
     Doctor,
     Refresh,
     List,
+    Search,
     Graph,
     Tags,
     Inspect,
@@ -32,6 +33,12 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
         "list",
         " [FILTER ...]",
         "List documents in path order",
+    ),
+    (
+        Command::Search,
+        "search",
+        " QUERY [FILTER ...]",
+        "Find notes by fuzzy title or path",
     ),
     (
         Command::Graph,
@@ -82,6 +89,7 @@ pub enum Action {
 #[derive(Default)]
 pub struct Options {
     pub path: Option<String>,
+    pub query: Option<String>,
     pub all: Vec<String>,
     pub any: Vec<String>,
     pub exclude: Vec<String>,
@@ -112,7 +120,13 @@ pub fn help(command: Option<Command>) -> String {
             } else {
                 format!("{description}\n\nUsage: igneous [--workspace DIR] [--json] {name}{arguments}\n       igneous {name} --help\n\n{GLOBAL}")
             };
-            if matches!(command, Command::List | Command::Graph | Command::Tui) {
+            if command == Command::Search {
+                text.push_str("\nQUERY is one nonempty Unicode title or path query. Use -- before a QUERY starting with -.\n");
+            }
+            if matches!(
+                command,
+                Command::List | Command::Search | Command::Graph | Command::Tui
+            ) {
                 text.push('\n');
                 text.push_str(FILTERS);
             }
@@ -197,9 +211,26 @@ pub fn parse(
         return Ok(Action::Help(Some(command)));
     }
     match command {
-        Command::List | Command::Graph | Command::Tui => {
+        Command::List | Command::Search | Command::Graph | Command::Tui => {
             if command == Command::Tui && *machine {
                 return Err("tui does not support --json".into());
+            }
+            if command == Command::Search {
+                let first = arguments.next().ok_or("search requires QUERY")?;
+                let explicit = first == "--";
+                let query = if explicit {
+                    arguments.next().ok_or("-- requires QUERY")?
+                } else {
+                    first
+                };
+                let query = query.into_string().map_err(|_| "QUERY must be Unicode")?;
+                if !explicit && query.starts_with('-') {
+                    return Err("unexpected option; use -- before a QUERY starting with -".into());
+                }
+                if query.trim().is_empty() {
+                    return Err("QUERY must not be empty".into());
+                }
+                options.query = Some(query);
             }
             while let Some(flag) = arguments.next() {
                 let values = match flag.to_str() {
