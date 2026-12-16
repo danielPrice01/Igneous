@@ -34,7 +34,7 @@ Baseline: `3a90f65`, before integration of parallel Phase 0 work. Requirements r
 | C06 | H | 2 | Links | C05 | Backlinks equal incoming explicit edges; cover self-links, cycles, ambiguous targets and removal on refresh. | Open |
 | C07 | H | 3 | Navigation | C01 | Keyboard-select, open and return to prior graph state; cover empty/filtered selection, removed file and native/TUI handoff. | Open |
 | C08 | H | 3 | Graph Layout | C01, B04 | Group and order nodes by labels with reproducible layout; test same seed across input order, multi-tag ties and unlabeled nodes. | Open |
-| C09 | H | 3 | Relationships | B03, C05, C06 | Rank related notes locally with label/link explanations; verify tie order, no self result, no-match case and separation from explicit edges. | Open |
+| C09 | H | 3 | Relationships | B03, C05, C06 | Rank related notes locally with label/link explanations; verify tie order, no self result, no-match case and separation from explicit edges. | Implemented in `5164e54`; shared ranking and CLI `related` independently reviewed. Both macOS lanes and [all six hosted lanes](https://github.com/danielPrice01/Igneous/actions/runs/49636719192) passed at `8e14810`. |
 | C10 | M | 6 | Relationships | C09, E03 | Configure link/tag/citation contributions; compare score explanations, broad vs specific labels and missing citations without dense broad-tag noise. | Open |
 | C11 | M | 6 | Graph | C05, C06 | Identify orphans by documented edge semantics; test isolated, incoming-only, outgoing-only and self-linked notes. | Open |
 | C12 | M | 6 | Graph | C04 | Apply configurable depth and neighborhood bounds deterministically on cyclic/high-degree graphs; validate invalid limits. | Open |
