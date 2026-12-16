@@ -26,6 +26,7 @@ RUST_TESTS = {
     "B04": ("labels",),
     "B05": ("index",),
     "B06": ("watch",),
+    "B07": ("cli",),
     "B08": ("labels",),
     "C01": ("graph",),
     "C04": ("graph",),
@@ -212,6 +213,9 @@ def run(selector, directory, feature):
             navigation_workspace.mkdir()
             headless(ROOT / "tests/phase3/graph_navigation.lua", navigation_workspace, ROOT, executable)
             return
+        if feature == "B07":
+            headless(ROOT / "tests/phase4/workspace_switch.lua", workspace, ROOT, executable)
+            return
         headless(ROOT / "tests/phase2/backend.lua", workspace, ROOT, executable)
         live_workspace = directory / "live notes"
         live_workspace.mkdir()
@@ -219,6 +223,9 @@ def run(selector, directory, feature):
         config_workspace = directory / "configured workspace"
         config_workspace.mkdir()
         headless(ROOT / "tests/phase4/workspace_config.lua", config_workspace, ROOT, executable)
+        switch_workspace = directory / "isolated workspaces"
+        switch_workspace.mkdir()
+        headless(ROOT / "tests/phase4/workspace_switch.lua", switch_workspace, ROOT, executable)
     elif selector in ("tags", "tui"):
         target = directory / "target"
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(target)}
@@ -243,8 +250,9 @@ def run(selector, directory, feature):
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(directory / "target")}
         if feature:
             targets = [arg for name in RUST_TESTS[feature] for arg in ("--test", name)]
-            package = "igneous" if feature in ("F01", "G04", "G06") else "igneous-core"
-            check("cargo", "test", "--offline", "--locked", "-p", package, *targets, env=env)
+            package = "igneous" if feature in ("B07", "F01", "G04", "G06") else "igneous-core"
+            case = ["same_relative_note_stays_isolated"] if feature == "B07" else []
+            check("cargo", "test", "--offline", "--locked", "-p", package, *targets, *case, env=env)
             if feature == "B01":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "workspace::", env=env)
             if feature == "B06":
@@ -286,11 +294,13 @@ def main():
     os.environ.pop("IGNEOUS_CONFIG", None)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("selector", nargs="?", choices=("all", *CHECKS, "owner"), default="all")
-    parser.add_argument("feature", nargs="?", help="optional feature ID for editor, rust or ledger, or owner profile")
+    parser.add_argument("feature", nargs="?", help="optional feature ID for backend, editor, rust or ledger, or owner profile")
     args = parser.parse_args()
     if args.feature:
-        if args.selector not in {"editor", "rust", "ledger", "owner"}:
-            parser.error("a second argument is only valid with editor, rust, ledger or owner")
+        if args.selector not in {"backend", "editor", "rust", "ledger", "owner"}:
+            parser.error("a second argument is only valid with backend, editor, rust, ledger or owner")
+        if args.selector == "backend" and args.feature != "B07":
+            parser.error(f"no backend test for {args.feature}")
         if args.selector == "editor" and args.feature not in EDITOR_TESTS:
             parser.error(f"no editor test for {args.feature}")
         if args.selector == "owner" and args.feature not in OWNER_TESTS:

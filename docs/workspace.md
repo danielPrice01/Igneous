@@ -39,6 +39,12 @@ produce a diagnostic; configuration is never rewritten. To reload changed
 configuration in Neovim, tear down and set up the integration again. Existing
 graph buffers stay tied to the workspace in which they were opened.
 
+Each Neovim session watches one workspace at a time. Use `:IgneousRefresh DIR`
+to switch to an explicit root; switching stops the previous live index.
+Open graphs keep their original roots for navigation. Separate Neovim
+sessions and CLI invocations can use different roots independently, even
+when notes have the same relative paths.
+
 ## Vaults
 
 A vault is marked by a directory named `.igneous` directly under the root. The

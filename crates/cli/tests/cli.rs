@@ -47,6 +47,30 @@ impl Fixture {
 }
 
 #[test]
+fn same_relative_note_stays_isolated_between_cli_workspaces() {
+    let fixture = Fixture::new();
+    for (root, title, tag) in [("alpha", "First", "one"), ("beta", "Second", "two")] {
+        fs::create_dir(fixture.0.join(root)).unwrap();
+        fs::write(
+            fixture.0.join(root).join("same.md"),
+            format!("---\ntitle: {title}\ntags: [{tag}]\n---\n"),
+        )
+        .unwrap();
+    }
+    for (root, title, tag) in [
+        ("alpha", "First", "one"),
+        ("beta", "Second", "two"),
+        ("alpha", "First", "one"),
+    ] {
+        let data = fixture.machine(0, &["--workspace", root, "list"]);
+        assert_eq!(
+            data["documents"],
+            json!([{"path":"same.md","title":title,"tags":[tag]}])
+        );
+    }
+}
+
+#[test]
 fn shared_config_selects_root_and_applies_literal_exclusions() {
     let fixture = Fixture::new();
     for dir in [
