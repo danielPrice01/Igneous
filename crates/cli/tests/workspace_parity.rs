@@ -18,7 +18,7 @@ fn same_workspace_agrees_across_core_cli_and_backend() {
     let note = root.join("風 note.md");
     fs::write(
         &note,
-        "---\r\ntitle: First\r\ntags: [initial]\r\n---\r\n[related](bad.md)\r\n",
+        "---\r\ntitle: First\r\ntags: [systems/io]\r\n---\r\n[related](bad.md)\r\n",
     )
     .unwrap();
     let malformed = "---\nrepeat: 1\nrepeat: 2\n---\n";
@@ -30,12 +30,22 @@ fn same_workspace_agrees_across_core_cli_and_backend() {
         std::os::unix::fs::symlink(outside, root.join("escape.md")).unwrap();
     }
 
-    check(&root, Path::new(&backend), 2, "First", "initial");
-    let replacement = "---\ntitle: Replaced\ntags: [replacement]\n---\n[new link](new.md)\n";
+    check(&root, Path::new(&backend), 2, "First", "systems/io");
+    let replacement = "---\ntitle: Replaced\ntags: [systems/io/async]\n---\n[new link](new.md)\n";
     fs::write(root.join("atomic.tmp"), replacement).unwrap();
     fs::rename(root.join("atomic.tmp"), &note).unwrap();
-    fs::write(root.join("new.md"), "# Third\n").unwrap();
-    check(&root, Path::new(&backend), 3, "Replaced", "replacement");
+    fs::write(
+        root.join("new.md"),
+        "---\ntags: [systems/io2]\n---\n# Third\n",
+    )
+    .unwrap();
+    check(
+        &root,
+        Path::new(&backend),
+        3,
+        "Replaced",
+        "systems/io/async",
+    );
     assert_eq!(fs::read_to_string(note).unwrap(), replacement);
     assert_eq!(fs::read_to_string(root.join("bad.md")).unwrap(), malformed);
 }
@@ -68,6 +78,24 @@ fn check(root: &Path, backend: &Path, count: usize, title: &str, tag: &str) {
         .map(|document| json!({"path":document.path, "title":document.title, "tags":document.tags}))
         .collect();
     assert_eq!(listed["data"]["documents"], json!(expected));
+    let tags = Command::new(env!("CARGO_BIN_EXE_igneous"))
+        .current_dir(root)
+        .args(["--json", "tags"])
+        .output()
+        .unwrap();
+    assert!(tags.status.success(), "{tags:?}");
+    let tags: Value = serde_json::from_slice(&tags.stdout).unwrap();
+    let (ordered_labels, exact_parent, exclude_parent): (&[&str], &[&str], &[&str]) =
+        if tag == "systems/io" {
+            (&["systems/io"], &["風 note.md"], &["bad.md"])
+        } else {
+            (
+                &["systems/io/async", "systems/io2"],
+                &[],
+                &["bad.md", "new.md", "風 note.md"],
+            )
+        };
+    assert_eq!(tags["data"]["tags"], json!(ordered_labels));
     let validated = Command::new(env!("CARGO_BIN_EXE_igneous"))
         .current_dir(root)
         .args(["--json", "validate"])
@@ -103,8 +131,8 @@ fn check(root: &Path, backend: &Path, count: usize, title: &str, tag: &str) {
         refreshed,
         json!({"jsonrpc":"2.0","id":2,"result":{"documents":count}})
     );
-    for (id, flags, params, filter) in [
-        (3, &[][..], json!({}), Filter::default()),
+    for (id, flags, params, filter, expected_nodes) in [
+        (3, &[][..], json!({}), Filter::default(), None),
         (
             4,
             &["--tag-all", tag][..],
@@ -113,10 +141,38 @@ fn check(root: &Path, backend: &Path, count: usize, title: &str, tag: &str) {
                 all: &[tag],
                 ..Filter::default()
             },
+            Some(&["風 note.md"][..]),
+        ),
+        (
+            5,
+            &["--tag-any", "systems", "--tag-any", "systems/io"][..],
+            json!({"any":["systems","systems/io"]}),
+            Filter {
+                any: &["systems", "systems/io"],
+                ..Filter::default()
+            },
+            Some(exact_parent),
+        ),
+        (
+            6,
+            &["--exclude-tag", "systems/io"][..],
+            json!({"exclude":["systems/io"]}),
+            Filter {
+                exclude: &["systems/io"],
+                ..Filter::default()
+            },
+            Some(exclude_parent),
         ),
     ] {
         let core_graph = Graph::filtered(&core, filter);
-        let nodes: Vec<_> = core_graph.nodes.iter().map(|node| &node.path).collect();
+        let nodes: Vec<_> = core_graph
+            .nodes
+            .iter()
+            .map(|node| node.path.as_str())
+            .collect();
+        if let Some(expected_nodes) = expected_nodes {
+            assert_eq!(nodes, expected_nodes);
+        }
         let edges: Vec<_> = core_graph
             .edges
             .iter()

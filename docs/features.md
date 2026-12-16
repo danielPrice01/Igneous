@@ -21,7 +21,7 @@ Baseline: `3a90f65`, before integration of parallel Phase 0 work. Requirements r
 | B05 | E | 2 | Index | B01, B02 | Index eligible Markdown automatically; clean rebuild matches fresh scan on malformed notes, Unicode paths and case collisions. | Open |
 | B06 | E | 2 | Index | B05 | Reconcile create/modify/rename/delete and atomic replacement; event bursts and explicit refresh converge to clean scan without rewriting notes. | Open |
 | B07 | H | 4 | Workspace | B05, B06, G06 | Switch workspaces without sharing results, watchers or state; test identical relative paths and shutdown of one workspace. | Open |
-| B08 | H | 4 | Metadata | B04 | Support slash-delimited labels; specify and check parent vs exact match, overlapping prefixes and sort/filter parity. | Open |
+| B08 | H | 4 | Metadata | B04 | Support slash-delimited labels; specify and check parent vs exact match, overlapping prefixes and sort/filter parity. | Verified existing exact labels with `rust B08`, atomic-save core/CLI/backend parity, both macOS lanes, pinned owner checks and independent review. Matching never expands a slash-delimited parent. |
 | B09 | H | 4 | Templates | B01, B02, G06 | Render configured document templates only on explicit creation; diagnose missing template, preserve literal untrusted values and refuse clobber. | Open |
 | B10 | H | 4 | Metadata | B05 | Sort arbitrary fields deterministically; specify ordering for missing, mixed-type and tied keys and verify across frontends. | Open |
 | B11 | M | 6 | Metadata | B03, B05 | Preview bulk tag changes; cancel writes nothing, confirm applies shown changes only. Simulate concurrent edit, partial failure and retry. | Open |
