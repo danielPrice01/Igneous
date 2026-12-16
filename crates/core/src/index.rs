@@ -202,7 +202,7 @@ impl Index {
     }
 }
 
-fn portable_path(path: &Path) -> String {
+pub(crate) fn portable_path(path: &Path) -> String {
     path.iter()
         .map(|part| part.to_str().expect("discovery checked Unicode"))
         .collect::<Vec<_>>()

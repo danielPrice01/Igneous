@@ -115,6 +115,21 @@ COMMANDS                                                    *igneous-commands*
                         open. An external replacement between the last check
                         and Neovim's file open is still possible.
 
+                                                            *:IgneousFollowLink*
+:IgneousFollowLink      Follow the Markdown or supported wiki link under the
+                        cursor in the current window. Use a saved UTF-8
+                        Markdown note with LF or CRLF in the working directory.
+                        Use `:IgneousRefresh` first if another workspace is
+                        being watched.
+                        The backend resolves local notes and heading anchors.
+                        Ambiguous links and external destinations do not open.
+                        If the source text or heading target is out of date
+                        or modified in Neovim, save or reload before trying
+                        again. The texts must fit within the backend's 1 MiB
+                        reply limit. As with a native file open, an external
+                        edit can race the last filesystem check. No default
+                        mapping is installed.
+
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.
 

@@ -27,6 +27,14 @@ local function complete_graph(state, graph, err)
   end
 end
 
+local function complete_link(state, result, err)
+  local follow = state.follow
+  state.follow = nil
+  if follow then
+    follow.done(result, err)
+  end
+end
+
 local function release(state)
   if active ~= state then
     return false
@@ -47,11 +55,12 @@ end
 local function fail(state, err)
   if release(state) then
     kill(state)
-    if state.status and state.on_background_error and not state.graph_done then
+    if state.status and state.on_background_error and not state.graph_done and not state.follow then
       state.on_background_error(err)
     end
     complete(state, nil, err)
     complete_graph(state, nil, err)
+    complete_link(state, nil, err)
   end
 end
 
@@ -89,7 +98,7 @@ local function refresh(state)
 end
 
 local function next_poll(state)
-  if active == state and not state.pending then
+  if active == state and state.status and not state.pending then
     local timer
     timer = vim.defer_fn(function()
       if active == state and state.poll == timer then
@@ -99,6 +108,19 @@ local function next_poll(state)
     end, poll_interval)
     state.poll = timer
   end
+end
+
+local follow_method = "workspace/followLink"
+
+local function request_link(state)
+  if not state.supports_follow then
+    complete_link(state, nil, "backend does not support following links")
+    next_poll(state)
+    return
+  end
+  close(state.poll)
+  state.poll = nil
+  send(state, follow_method, state.follow.params)
 end
 
 local function natural(number)
@@ -141,6 +163,10 @@ local function watch_reply(state, result)
     refresh(state)
     return
   end
+  if active == state and state.follow and not state.pending then
+    request_link(state)
+    return
+  end
   next_poll(state)
 end
 
@@ -169,6 +195,9 @@ local function reply(state, frame)
         complete_graph(state, nil, err)
         next_poll(state)
       end
+    elseif method == follow_method then
+      complete_link(state, nil, err)
+      next_poll(state)
     else
       fail(state, err)
     end
@@ -177,12 +206,17 @@ local function reply(state, frame)
 
   local result = message.result
   if method == "initialize" and type(result) == "table" and result.version == 1 then
-    state.supports_graph = vim.islist(result.methods) and vim.tbl_contains(result.methods, "workspace/graph")
+    local methods = vim.islist(result.methods) and result.methods or {}
+    state.supports_graph = vim.tbl_contains(methods, "workspace/graph")
+    state.supports_watch = vim.tbl_contains(methods, "workspace/watch")
+    state.supports_follow = vim.tbl_contains(methods, follow_method)
     if type(result.capabilities) == "table" then
       state.supports_graph_labels = result.capabilities.graph_labels == true
       state.supports_graph_center = result.capabilities.graph_center == true
     end
-    if vim.islist(result.methods) and vim.tbl_contains(result.methods, "workspace/watch") then
+    if state.follow then
+      request_link(state)
+    elseif state.supports_watch then
       watch(state)
     else
       refresh(state)
@@ -198,6 +232,13 @@ local function reply(state, frame)
       return
     end
     complete_graph(state, result)
+    next_poll(state)
+  elseif method == follow_method then
+    if result ~= vim.NIL and type(result) ~= "table" then
+      fail(state, "backend sent an invalid link result")
+      return
+    end
+    complete_link(state, result)
     next_poll(state)
   elseif type(result) ~= "table" or not natural(result.documents) then
     fail(state, "backend sent an incompatible reply")
@@ -233,35 +274,10 @@ local function drain(state)
   end
 end
 
--- on_background_error, when supplied, reports one fatal failure of an established live session.
-function M.refresh(executable, root, done, on_background_error)
-  if active then
-    if active.done or active.graph_done then
-      done(nil, "backend refresh is already running")
-      return
-    end
-    if active.executable == executable and active.root == root then
-      active.done = done
-      active.on_background_error = on_background_error or active.on_background_error
-      if not active.pending then
-        refresh(active)
-      end
-      return
-    end
-    M.stop()
-  end
-  local state = {
-    executable = executable,
-    root = root,
-    id = 0,
-    buffer = "",
-    paths = {},
-    membership = {},
-    done = done,
-    on_background_error = on_background_error,
-  }
+local function start(state)
+  state.id, state.buffer, state.paths, state.membership = 0, "", {}, {}
   active = state
-  local ok, process = pcall(vim.system, { executable }, {
+  local ok, process = pcall(vim.system, { state.executable }, {
     stdin = true,
     stderr = false,
     stdout = function(err, data)
@@ -304,6 +320,7 @@ function M.refresh(executable, root, done, on_background_error)
   if not ok then
     active = nil
     complete(state, nil, "could not start backend executable")
+    complete_link(state, nil, "could not start backend executable")
     return
   end
   state.process = process
@@ -311,7 +328,68 @@ function M.refresh(executable, root, done, on_background_error)
     desc = "Close the Igneous backend on editor exit",
     callback = M.stop,
   })
-  send(state, "initialize", { versions = { 1 }, root = root })
+  send(state, "initialize", { versions = { 1 }, root = state.root })
+end
+
+-- on_background_error, when supplied, reports one fatal failure of an established live session.
+function M.refresh(executable, root, done, on_background_error)
+  if active then
+    if active.done or active.graph_done or active.follow then
+      done(nil, "backend already has a foreground request")
+      return
+    end
+    if active.executable == executable and active.root == root then
+      active.done = done
+      active.on_background_error = on_background_error or active.on_background_error
+      if not active.pending then
+        if active.supports_watch and not active.status then
+          watch(active)
+        else
+          refresh(active)
+        end
+      end
+      return
+    end
+    M.stop()
+  end
+  start({
+    executable = executable,
+    root = root,
+    done = done,
+    on_background_error = on_background_error,
+  })
+end
+
+--- Resolve a link through the workspace backend without refreshing its live index.
+function M.follow_link(executable, root, params, done)
+  if active then
+    if
+      active.done
+      or active.graph_done
+      or active.follow
+      or (active.pending and active.pending ~= "workspace/watch")
+    then
+      done(nil, "backend already has a foreground request")
+      return
+    end
+    if active.executable == executable and active.root == root then
+      active.follow = { params = params, done = done }
+      if not active.pending then
+        request_link(active)
+      end
+      return
+    end
+    if active.status then
+      done(nil, "the live index is watching another workspace; use :IgneousRefresh to switch")
+      return
+    end
+    M.stop()
+  end
+  start({
+    executable = executable,
+    root = root,
+    follow = { params = params, done = done },
+  })
 end
 
 --- Refresh and query the graph through the active workspace backend.

@@ -1,7 +1,10 @@
 //! Explicit document links and backlinks.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::{io, ops::Range, path::Path};
 
+use crate::index::{portable_path, MAX_DOCUMENT_BYTES};
+use crate::workspace::{read_document, Workspace};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +31,104 @@ pub struct Link {
     pub target: Result<Target, Problem>,
 }
 
+/// Result of resolving a cursor position in a saved Markdown note.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CursorLink {
+    /// No local document link covers that position.
+    None,
+    /// A local link was found but could not be resolved.
+    Unresolved(Problem),
+    /// The exact source and (for a heading in another note) target text let
+    /// the editor check its buffers before using the resolved positions.
+    Resolved {
+        source_text: String,
+        target: Target,
+        target_text: Option<String>,
+    },
+}
+
+/// Resolve the link at a one-based source line and zero-based UTF-8 byte
+/// column against the current workspace, without following symlinks.
+pub fn at_cursor(
+    workspace: &Workspace,
+    source: &str,
+    line: usize,
+    column: usize,
+) -> io::Result<CursorLink> {
+    let root = workspace.open()?;
+    let discovered = workspace.discover_from(&root, &[], true)?;
+    let relative_paths: Vec<_> = discovered
+        .paths
+        .iter()
+        .map(|path| portable_path(path))
+        .collect();
+    let paths = NotePaths::new(relative_paths.iter().map(String::as_str));
+    if !paths.exact.contains(source) {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "source is not a workspace note",
+        ));
+    }
+    let read_note = |relative: &str| {
+        let bytes = read_document(&root, Path::new(relative), MAX_DOCUMENT_BYTES)?;
+        if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "note exceeds 8 MiB",
+            ));
+        }
+        let text = String::from_utf8(bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "note must be valid UTF-8"))?;
+        if text.contains('\r')
+            && text.split_inclusive('\n').any(|line| {
+                line.strip_suffix("\r\n")
+                    .map_or_else(|| line.contains(['\r', '\n']), |line| line.contains('\r'))
+            })
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unsupported line endings; link navigation requires uniform LF or CRLF",
+            ));
+        }
+        Ok(text)
+    };
+    let source_text = read_note(source)?;
+    let (parsed, cursor_byte) =
+        ParsedNote::parse_with_cursor(source_text.as_bytes(), Some((line, column)));
+    let Some(reference) =
+        cursor_byte.and_then(|cursor| parsed.links.iter().find(|link| link.span.contains(&cursor)))
+    else {
+        return Ok(CursorLink::None);
+    };
+    let destination = match destination(source, reference) {
+        Ok(Some(destination)) => destination,
+        Ok(None) => return Ok(CursorLink::None),
+        Err(problem) => return Ok(CursorLink::Unresolved(problem)),
+    };
+    let path = match destination.resolve_path(&paths) {
+        Ok(path) => path,
+        Err(problem) => return Ok(CursorLink::Unresolved(problem)),
+    };
+    let target_text = (path != source && destination.fragment.is_some())
+        .then(|| read_note(path))
+        .transpose()?;
+    let heading_line = match &target_text {
+        Some(text) => destination.heading_line(&ParsedNote::parse(text.as_bytes())),
+        None => destination.heading_line(&parsed),
+    };
+    match heading_line {
+        Ok(heading_line) => Ok(CursorLink::Resolved {
+            source_text,
+            target: Target {
+                path: path.into(),
+                heading_line,
+            },
+            target_text,
+        }),
+        Err(problem) => Ok(CursorLink::Unresolved(problem)),
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Links {
     outgoing: BTreeMap<String, Vec<Link>>,
@@ -44,27 +145,18 @@ impl Links {
     }
 
     pub(crate) fn build(notes: &BTreeMap<String, ParsedNote>) -> Self {
-        let mut stems = BTreeMap::<_, Vec<_>>::new();
-        let mut paths_by_stem = BTreeMap::<_, Vec<_>>::new();
-        for path in notes.keys() {
-            let stem_path = path
-                .rsplit_once('.')
-                .map_or(path.as_str(), |(stem, _)| stem);
-            paths_by_stem
-                .entry(stem_path)
-                .or_default()
-                .push(path.as_str());
-            stems
-                .entry(file_name(stem_path))
-                .or_default()
-                .push(path.as_str());
-        }
+        let paths = NotePaths::new(notes.keys().map(String::as_str));
         let mut outgoing = BTreeMap::<_, Vec<_>>::new();
         let mut incoming = BTreeMap::<_, BTreeSet<_>>::new();
         for (source, note) in notes {
             for link in &note.links {
                 let target = match destination(source, link) {
-                    Ok(Some(destination)) => destination.resolve(notes, &paths_by_stem, &stems),
+                    Ok(Some(destination)) => destination.resolve_path(&paths).and_then(|path| {
+                        Ok(Target {
+                            path: path.into(),
+                            heading_line: destination.heading_line(&notes[path])?,
+                        })
+                    }),
                     Ok(None) => continue,
                     Err(problem) => Err(problem),
                 };
@@ -108,12 +200,17 @@ struct Reference {
     text: String,
     wiki: bool,
     line: usize,
+    span: Range<usize>,
 }
 
 impl ParsedNote {
     pub(crate) fn parse(bytes: &[u8]) -> Self {
+        Self::parse_with_cursor(bytes, None).0
+    }
+
+    fn parse_with_cursor(bytes: &[u8], cursor: Option<(usize, usize)>) -> (Self, Option<usize>) {
         let Ok((header, body)) = crate::frontmatter::split(bytes) else {
-            return Self::default();
+            return (Self::default(), None);
         };
         let offset = header.map_or(0, |header| {
             header.bytes().filter(|&byte| byte == b'\n').count() + 2
@@ -133,6 +230,13 @@ impl ParsedNote {
         let mut heading = None::<Heading>;
         let mut image_depth = 0;
         let options = Options::ENABLE_WIKILINKS | Options::ENABLE_HEADING_ATTRIBUTES;
+        let cursor_byte = cursor.and_then(|(line, column)| {
+            let row = line.checked_sub(offset + 1)?;
+            let start = *line_starts.get(row)?;
+            let end = line_starts.get(row + 1).copied().unwrap_or(body.len());
+            let text = body[start..end].trim_end_matches(['\r', '\n']);
+            (column < text.len()).then(|| start + column)
+        });
         for (event, span) in Parser::new_ext(body, options).into_offset_iter() {
             let line = || offset + line_starts.partition_point(|&start| start <= span.start);
             match event {
@@ -156,6 +260,7 @@ impl ParsedNote {
                         text: dest_url.into_string(),
                         wiki: matches!(link_type, LinkType::WikiLink { .. }),
                         line: line(),
+                        span,
                     });
                 }
                 Event::Text(text) | Event::Code(text) => {
@@ -210,7 +315,7 @@ impl ParsedNote {
             add_heading(&mut note.heading_ids, heading.id, heading.line);
             add_heading(&mut note.heading_text, heading.text, heading.line);
         }
-        note
+        (note, cursor_byte)
     }
 }
 
@@ -221,6 +326,31 @@ fn add_heading(index: &mut BTreeMap<String, Result<usize, Problem>>, key: String
         .or_insert(Ok(line));
 }
 
+struct NotePaths<'a> {
+    exact: BTreeSet<&'a str>,
+    paths_by_stem: BTreeMap<&'a str, Vec<&'a str>>,
+    stems: BTreeMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> NotePaths<'a> {
+    fn new(paths: impl Iterator<Item = &'a str>) -> Self {
+        let mut exact = BTreeSet::new();
+        let mut paths_by_stem = BTreeMap::<_, Vec<_>>::new();
+        let mut stems = BTreeMap::<_, Vec<_>>::new();
+        for path in paths {
+            exact.insert(path);
+            let stem_path = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
+            paths_by_stem.entry(stem_path).or_default().push(path);
+            stems.entry(file_name(stem_path)).or_default().push(path);
+        }
+        Self {
+            exact,
+            paths_by_stem,
+            stems,
+        }
+    }
+}
+
 struct Destination {
     path: String,
     fragment: Option<String>,
@@ -229,30 +359,26 @@ struct Destination {
 }
 
 impl Destination {
-    fn resolve(
-        self,
-        notes: &BTreeMap<String, ParsedNote>,
-        paths_by_stem: &BTreeMap<&str, Vec<&str>>,
-        stems: &BTreeMap<&str, Vec<&str>>,
-    ) -> Result<Target, Problem> {
-        let path = if notes.contains_key(&self.path) {
-            self.path.as_str()
+    fn resolve_path<'a>(&self, paths: &NotePaths<'a>) -> Result<&'a str, Problem> {
+        if let Some(&path) = paths.exact.get(self.path.as_str()) {
+            Ok(path)
         } else if self.wiki && !is_markdown(&self.path) {
-            let candidates = paths_by_stem.get(self.path.as_str()).or_else(|| {
+            let candidates = paths.paths_by_stem.get(self.path.as_str()).or_else(|| {
                 self.bare_wiki
-                    .then(|| stems.get(file_name(&self.path)))
+                    .then(|| paths.stems.get(file_name(&self.path)))
                     .flatten()
             });
             match candidates.map(Vec::as_slice) {
-                Some([path]) => path,
-                Some(_) => return Err(Problem::AmbiguousNote),
-                None => return Err(Problem::MissingNote),
+                Some([path]) => Ok(path),
+                Some(_) => Err(Problem::AmbiguousNote),
+                None => Err(Problem::MissingNote),
             }
         } else if self.bare_wiki {
             let (stem, _) = file_name(&self.path)
                 .rsplit_once('.')
                 .expect("Markdown extension");
-            let mut candidates = stems
+            let mut candidates = paths
+                .stems
                 .get(stem)
                 .into_iter()
                 .flatten()
@@ -261,26 +387,23 @@ impl Destination {
             if candidates.next().is_some() {
                 return Err(Problem::AmbiguousNote);
             }
-            path
+            Ok(path)
         } else {
-            return Err(Problem::MissingNote);
-        };
-        let heading_line = self
-            .fragment
+            Err(Problem::MissingNote)
+        }
+    }
+
+    fn heading_line(&self, note: &ParsedNote) -> Result<Option<usize>, Problem> {
+        self.fragment
             .as_deref()
             .map(|fragment| {
-                let note = &notes[path];
                 note.heading_ids
                     .get(fragment)
                     .or_else(|| self.wiki.then(|| note.heading_text.get(fragment)).flatten())
                     .copied()
                     .unwrap_or(Err(Problem::MissingHeading))
             })
-            .transpose()?;
-        Ok(Target {
-            path: path.into(),
-            heading_line,
-        })
+            .transpose()
     }
 }
 

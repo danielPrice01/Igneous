@@ -12,6 +12,7 @@ use igneous_core::{
     graph::Graph,
     index::Index,
     labels::Filter,
+    links::{self, CursorLink, Problem},
     watch::{RefreshGate, Watcher},
     workspace::Workspace,
 };
@@ -28,11 +29,17 @@ enum Event {
     Closed(io::Result<()>),
     Scanned(io::Result<Arc<Index>>),
     Watched(io::Result<Watcher>, Vec<String>),
+    LinkResolved(io::Result<CursorLink>),
 }
 
 enum Work {
     Refresh,
     Watch(Vec<String>),
+    FollowLink {
+        source: String,
+        line: usize,
+        column: usize,
+    },
 }
 
 fn main() -> ExitCode {
@@ -75,6 +82,7 @@ fn run() -> io::Result<()> {
             Event::Closed(result) => return result,
             Event::Scanned(result) => session.publish(result)?,
             Event::Watched(result, paths) => session.publish_watch(result, &paths)?,
+            Event::LinkResolved(result) => session.publish_link(result)?,
         }
     }
     Ok(())
@@ -161,6 +169,14 @@ impl<W: Write> Session<W> {
                 self.error(Some(id), -32602, "expected empty params")?;
             }
             "workspace/graph" => self.graph(id, params)?,
+            "workspace/followLink" => match follow_link(params) {
+                Some(work) => self.enqueue(id, work)?,
+                None => self.error(
+                    Some(id),
+                    -32602,
+                    "expected source, positive line and nonnegative column",
+                )?,
+            },
             "workspace/refresh" => self.enqueue(id, Work::Refresh)?,
             "workspace/watch" => {
                 if let Some(paths) = watch_paths(params) {
@@ -227,7 +243,7 @@ impl<W: Write> Session<W> {
             id,
             json!({
                 "version":1,
-                "methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"],
+                "methods":["shutdown","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
                 "capabilities":{"graph_labels":true,"graph_center":true}
             }),
         )?;
@@ -347,6 +363,13 @@ impl<W: Write> Session<W> {
                             Watcher::start(workspace, Vec::new(), WORKSPACE_POLL),
                             paths,
                         ),
+                        Work::FollowLink {
+                            source,
+                            line,
+                            column,
+                        } => {
+                            Event::LinkResolved(links::at_cursor(&workspace, &source, line, column))
+                        }
                     };
                     let _ = send.send(event);
                 }) {
@@ -385,6 +408,40 @@ impl<W: Write> Session<W> {
                     self.watcher = Some(Arc::new(watcher));
                     self.snapshot = None;
                 }
+                Err(error) => self.error(Some(id), -32003, &error.to_string())?,
+            }
+        }
+        self.start_next()
+    }
+
+    fn publish_link(&mut self, result: io::Result<CursorLink>) -> io::Result<()> {
+        if let Some(Some(id)) = self.active.take() {
+            match result {
+                Ok(CursorLink::None) => self.result(id, Value::Null)?,
+                Ok(CursorLink::Unresolved(problem)) => {
+                    let code = match problem {
+                        Problem::InvalidDestination => "invalid_destination",
+                        Problem::EscapesWorkspace => "escapes_workspace",
+                        Problem::MissingNote => "missing_note",
+                        Problem::AmbiguousNote => "ambiguous_note",
+                        Problem::MissingHeading => "missing_heading",
+                        Problem::AmbiguousHeading => "ambiguous_heading",
+                    };
+                    self.result(id, json!({"problem":code}))?;
+                }
+                Ok(CursorLink::Resolved {
+                    source_text,
+                    target,
+                    target_text,
+                }) => self.result(
+                    id,
+                    json!({
+                        "path":target.path,
+                        "heading_line":target.heading_line,
+                        "source_text":source_text,
+                        "target_text":target_text
+                    }),
+                )?,
                 Err(error) => self.error(Some(id), -32003, &error.to_string())?,
             }
         }
@@ -505,6 +562,23 @@ fn request_id(value: &Value) -> Option<u32> {
         .as_u64()
         .filter(|&id| (1..=i32::MAX as u64).contains(&id))
         .map(|id| id as u32)
+}
+
+fn follow_link(params: &serde_json::Map<String, Value>) -> Option<Work> {
+    if params.len() != 3 {
+        return None;
+    }
+    let source = params.get("source")?.as_str()?;
+    if source.is_empty() || source.len() > MAX_PATH_BYTES || source.contains('\0') {
+        return None;
+    }
+    let line = usize::try_from(params.get("line")?.as_u64()?).ok()?;
+    let column = usize::try_from(params.get("column")?.as_u64()?).ok()?;
+    (line > 0).then(|| Work::FollowLink {
+        source: source.into(),
+        line,
+        column,
+    })
 }
 
 #[cfg(test)]

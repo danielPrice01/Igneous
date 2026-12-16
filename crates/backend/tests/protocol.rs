@@ -104,7 +104,7 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
             "id":1,
             "result":{
                 "version":1,
-                "methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"],
+                "methods":["shutdown","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
                 "capabilities":{"graph_labels":true,"graph_center":true}
             }
         })
@@ -129,6 +129,45 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
         backend.replies.recv_timeout(Duration::from_secs(5)),
         Err(mpsc::RecvTimeoutError::Disconnected)
     ));
+}
+
+#[test]
+fn follow_link_reads_fresh_text_and_bounds_its_reply() {
+    let mut backend = Backend::start();
+    backend.send(backend.init(&[1]));
+    let methods = backend.reply()["result"]["methods"].clone();
+    assert!(methods
+        .as_array()
+        .unwrap()
+        .contains(&json!("workspace/followLink")));
+    let source = "風 [note](target%20note.md#here)\r\n";
+    let target = "# Title\n\n# Here\n";
+    let source_file = backend.root.join("source.md");
+    let target_file = backend.root.join("target note.md");
+    fs::write(&source_file, source).unwrap();
+    fs::write(&target_file, target).unwrap();
+    let call = |backend: &mut Backend, id, line, column| {
+        backend.call(
+            id,
+            "workspace/followLink",
+            json!({"source":"source.md","line":line,"column":column}),
+        )
+    };
+    assert_eq!(call(&mut backend, 2, 0, 4)["error"]["code"], -32602);
+    assert_eq!(call(&mut backend, 3, 1, -1)["error"]["code"], -32602);
+    assert_eq!(call(&mut backend, 4, 1, 0)["result"], Value::Null);
+    assert_eq!(
+        call(&mut backend, 5, 1, 4)["result"],
+        json!({"path":"target note.md","heading_line":3,"source_text":source,"target_text":target})
+    );
+    fs::write(&target_file, "# Missing").unwrap();
+    assert_eq!(
+        call(&mut backend, 6, 1, 4)["result"],
+        json!({"problem":"missing_heading"})
+    );
+    fs::write(&target_file, format!("{target}{}", "a".repeat(1_048_576))).unwrap();
+    assert_eq!(call(&mut backend, 7, 1, 4)["error"]["code"], -32005);
+    assert_eq!(call(&mut backend, 8, 1, 0)["result"], Value::Null);
 }
 
 #[test]

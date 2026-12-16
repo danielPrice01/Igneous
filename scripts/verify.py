@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags", "graph", "tui")
+CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags", "graph", "follow", "tui")
 OWNER_TESTS = {
     "navigation": "owner_navigation.lua",
     "editing": "owner_editing.lua",
@@ -36,6 +36,7 @@ RUST_TESTS = {
     "D02": ("grep",),
     "D03": ("labels",),
     "D04": ("query",),
+    "D07": ("links",),
     "F01": ("cli",),
     "G04": ("cli",),
 }
@@ -132,7 +133,7 @@ def run_owner(directory, profile):
 
 
 def check_lua(directory):
-    paths = ("lua", "plugin", "tests/probes/nvim.lua", "tests/phase1", "tests/phase2", "tests/phase3")
+    paths = ("lua", "plugin", "tests/probes/nvim.lua", "tests/phase1", "tests/phase2", "tests/phase3", "tests/phase4")
     runtime = Path(os.environ.get("IGNEOUS_NVIM_RUNTIME", ""))
     if not runtime.is_absolute() or not (runtime / "lua/vim/_meta/api.lua").is_file():
         raise ValueError("set IGNEOUS_NVIM_RUNTIME to the Neovim 0.10.0 runtime directory")
@@ -170,7 +171,7 @@ def run(selector, directory, feature):
     elif selector == "nvim":
         version("nvim", r"NVIM v(\d+\.\d+\.\d+).*", (0, 10, 0), os.getenv("VERIFY_NVIM"))
         headless(ROOT / "tests/probes/nvim.lua", directory)
-    elif selector in ("backend", "parity", "graph"):
+    elif selector in ("backend", "parity", "graph", "follow"):
         executable, env = build_backend(directory)
         if selector == "parity":
             env["IGNEOUS_TEST_BACKEND"] = str(executable)
@@ -178,6 +179,9 @@ def run(selector, directory, feature):
             return
         workspace = directory / "notes"
         workspace.mkdir()
+        if selector == "follow":
+            headless(ROOT / "tests/phase4/follow_link.lua", workspace, ROOT, executable)
+            return
         if selector == "graph":
             headless(ROOT / "tests/phase3/graph.lua", workspace, ROOT, executable)
             headless(ROOT / "tests/phase3/graph_colors.lua", workspace, ROOT)
@@ -222,6 +226,8 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "workspace::", env=env)
             if feature == "B06":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "watch::", env=env)
+            if feature == "D07":
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "follow_link", env=env)
             search_test = {
                 "D01": "fuzzy_search_",
                 "D02": "full_text_grep_",

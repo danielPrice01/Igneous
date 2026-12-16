@@ -1,4 +1,5 @@
 local api = vim.api
+local file = require("igneous.file")
 -- Neovim 0.10's LuaLS definitions omit the luv filesystem API.
 ---@type table
 local uv = vim.uv
@@ -35,41 +36,6 @@ local function original(state)
     and vim.deep_equal(buffer_options(buf), state.options)
 end
 
-local function same_file(first, current)
-  return current
-    and current.type == "file"
-    and current.dev == first.dev
-    and current.ino == first.ino
-    and current.size == first.size
-    and current.mtime.sec == first.mtime.sec
-    and current.mtime.nsec == first.mtime.nsec
-    and current.ctime.sec == first.ctime.sec
-    and current.ctime.nsec == first.ctime.nsec
-end
-
-local function read_flags()
-  local constants = uv.constants
-  if constants.O_NONBLOCK then
-    return constants.O_RDONLY + constants.O_NONBLOCK + (constants.O_NOFOLLOW or 0)
-  end
-  return "r"
-end
-
-local function read_file(name, size, done)
-  -- Nonblocking on Unix in case a regular file is replaced by a pipe.
-  uv.fs_open(name, read_flags(), 0, function(open_error, fd)
-    if open_error or not fd then
-      done(nil)
-      return
-    end
-    uv.fs_read(fd, size + 1, 0, function(read_error, bytes)
-      uv.fs_close(fd, function(close_error)
-        done(not read_error and not close_error and bytes or nil)
-      end)
-    end)
-  end)
-end
-
 local function clear_guard(buf)
   local ids = guards[buf]
   if ids then
@@ -93,15 +59,15 @@ local function protect_write(buf, name, stat, original_bytes)
     return normalized_path(event.match) == canonical
   end
   local function verify_disk()
-    if not same_file(stat, uv.fs_lstat(name)) then
+    if not file.same_file(stat, uv.fs_lstat(name)) then
       return false
     end
-    local fd = uv.fs_open(name, read_flags(), 0)
+    local fd = uv.fs_open(name, file.read_flags(), 0)
     if not fd then
       return false
     end
-    local bytes = same_file(stat, uv.fs_fstat(fd)) and uv.fs_read(fd, stat.size + 1, 0)
-    return uv.fs_close(fd) and bytes == original_bytes and same_file(stat, uv.fs_lstat(name))
+    local bytes = file.same_file(stat, uv.fs_fstat(fd)) and uv.fs_read(fd, stat.size + 1, 0)
+    return uv.fs_close(fd) and bytes == original_bytes and file.same_file(stat, uv.fs_lstat(name))
   end
   guards[buf] = {
     api.nvim_create_autocmd({ "BufWritePre", "FileWritePre" }, {
@@ -295,9 +261,9 @@ function M.edit(buf, executable, json_args, done)
       local bytes = (options.bom and "\239\187\191" or "")
         .. table.concat(lines, newline)
         .. (options.eol and not empty and newline or "")
-      read_file(
+      file.read(
         name,
-        stat.size,
+        stat,
         vim.schedule_wrap(function(disk)
           if pending[buf] ~= state then
             return
@@ -306,7 +272,7 @@ function M.edit(buf, executable, json_args, done)
             finish(nil, "buffer changed during tag edit")
             return
           end
-          if disk ~= bytes or not same_file(stat, uv.fs_lstat(name)) then
+          if disk ~= bytes or not file.same_file(stat, uv.fs_lstat(name)) then
             finish(nil, "note changed on disk; reload it before editing tags")
             return
           end
@@ -333,7 +299,7 @@ function M.edit(buf, executable, json_args, done)
               finish(nil, failure)
             elseif not original(state) then
               finish(nil, "buffer changed during tag edit")
-            elseif not same_file(stat, uv.fs_lstat(name)) then
+            elseif not file.same_file(stat, uv.fs_lstat(name)) then
               finish(nil, "note changed on disk; reload it before editing tags")
             elseif edit == vim.NIL then
               finish(false)

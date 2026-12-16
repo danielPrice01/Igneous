@@ -1,4 +1,8 @@
-use igneous_core::{index::Index, links::Problem, workspace::Workspace};
+use igneous_core::{
+    index::Index,
+    links::{self, CursorLink, Problem, Target},
+    workspace::Workspace,
+};
 use std::{
     fs,
     path::PathBuf,
@@ -26,8 +30,78 @@ impl Fixture {
     }
 
     fn index(&self) -> Index {
-        Index::build(&Workspace::resolve(&self.0, None, None).unwrap(), &[]).unwrap()
+        Index::build(&self.workspace(), &[]).unwrap()
     }
+
+    fn workspace(&self) -> Workspace {
+        Workspace::resolve(&self.0, None, None).unwrap()
+    }
+}
+
+#[test]
+fn selects_a_link_by_cursor_byte_and_returns_the_text_used_to_resolve_it() {
+    let row = "風 [one](#local) [[deep/one note#風|two]] [three][ref]";
+    let source = format!(
+        "\u{feff}---\r\nlink: '[[hidden]]'\r\n---\r\n{row}\r\n\r\n# Local\r\n\r\n[ref]: deep/one%20note.md#風-1\r\n"
+    );
+    let target = "# 風\r\n\r\n# 風\r\n";
+    let fixture = Fixture::new(&[("a.md", &source), ("deep/one note.md", target)]);
+    let workspace = fixture.workspace();
+    let at = |row, column| links::at_cursor(&workspace, "a.md", row, column).unwrap();
+    let expected = |path: &str, line, target_text: Option<&str>| CursorLink::Resolved {
+        source_text: source.clone(),
+        target: Target {
+            path: path.into(),
+            heading_line: Some(line),
+        },
+        target_text: target_text.map(str::to_owned),
+    };
+
+    let one = row.find("[one]").unwrap();
+    assert_eq!(at(4, one), expected("a.md", 6, None));
+    assert_eq!(at(4, one - 1), CursorLink::None);
+    assert_eq!(at(4, one + "[one](#local)".len()), CursorLink::None);
+    assert_eq!(
+        at(4, row.find("|two").unwrap()),
+        expected("deep/one note.md", 1, Some(target))
+    );
+    assert_eq!(
+        at(4, row.find("[three]").unwrap()),
+        expected("deep/one note.md", 3, Some(target))
+    );
+    assert_eq!(at(2, 7), CursorLink::None);
+    assert_eq!(at(8, 0), CursorLink::None);
+    assert_eq!(at(9, 0), CursorLink::None);
+}
+
+#[test]
+fn follows_multiline_link_spans_and_resolves_against_current_membership() {
+    let source = "[multi\nline](deep/leaf.md) end\n[[leaf]]\n[heading](deep/leaf.md#gone)\n[external](https://example.test)\n[outside](../outside.md)\n";
+    let fixture = Fixture::new(&[("a.md", source), ("deep/leaf.md", "# Leaf")]);
+    let workspace = fixture.workspace();
+    let at = |row, column| links::at_cursor(&workspace, "a.md", row, column).unwrap();
+    let leaf = CursorLink::Resolved {
+        source_text: source.into(),
+        target: Target {
+            path: "deep/leaf.md".into(),
+            heading_line: None,
+        },
+        target_text: None,
+    };
+    assert_eq!(at(1, 1), leaf);
+    assert_eq!(at(1, "[multi".len()), CursorLink::None);
+    assert_eq!(at(1, usize::MAX), CursorLink::None);
+    assert_eq!(at(2, 0), leaf);
+    assert_eq!(at(2, "line](deep/leaf.md)".len()), CursorLink::None);
+    assert_eq!(at(3, 0), leaf);
+    fs::create_dir(fixture.0.join("other")).unwrap();
+    fs::write(fixture.0.join("other/leaf.md"), "# Duplicate").unwrap();
+    assert_eq!(at(3, 0), CursorLink::Unresolved(Problem::AmbiguousNote));
+    assert_eq!(at(4, 0), CursorLink::Unresolved(Problem::MissingHeading));
+    assert_eq!(at(5, 0), CursorLink::None);
+    assert_eq!(at(6, 0), CursorLink::Unresolved(Problem::EscapesWorkspace));
+    fs::remove_file(fixture.0.join("deep/leaf.md")).unwrap();
+    assert_eq!(at(2, 0), CursorLink::Unresolved(Problem::MissingNote));
 }
 
 impl Drop for Fixture {

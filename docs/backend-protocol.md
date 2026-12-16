@@ -17,7 +17,7 @@ Example transcript, one frame per line, alternating client and server:
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"versions":[1],"root":"/notes"}}
-{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/graph","workspace/refresh","workspace/watch"]}}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"methods":["shutdown","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"]}}
 {"jsonrpc":"2.0","id":2,"method":"workspace/refresh","params":{}}
 {"jsonrpc":"2.0","id":2,"result":{"documents":12}}
 {"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}
@@ -68,6 +68,24 @@ Apply label filters first, then keep the center and its incoming and
 outgoing one-hop neighbors, including all explicit edges among those notes.
 An isolated center is a one-node graph. Return `-32006` if the path is not
 in the filtered snapshot, or `-32602` for an empty or non-string center.
+
+`workspace/followLink`, when advertised, accepts
+`{"source":"relative/note.md","line":1,"column":0}`. The source is an exact
+workspace-relative path of at most 4,096 UTF-8 bytes. Lines are positive
+integers; columns are zero-based UTF-8 byte offsets, excluding an initial BOM.
+Invalid parameters return `-32602`. The worker uses current workspace
+membership and bounded fresh reads. The result is `null` for no local
+link at the position, or `{"problem":CODE}` for an unresolved link. Codes
+are `invalid_destination`, `escapes_workspace`, `missing_note`,
+`ambiguous_note`, `missing_heading`, and `ambiguous_heading`.
+A resolved link returns `{path,heading_line,source_text,target_text}`.
+`heading_line` is one-based, or `null` for a link without a heading;
+`target_text` is present as a string only for a heading in another note and
+otherwise is `null`. The exact texts are from the reads used to calculate
+positions, including any BOM and line endings. If they cannot fit the
+response frame, return `-32005`; do not return unchecked positions.
+Unreadable notes and notes with unsupported encodings or mixed line endings
+return `-32003`. Source and checked target text must use uniform LF or CRLF.
 
 `shutdown` stops acceptance of work, cancels outstanding requests, sends their terminal replies before its own reply, flushes and exits. On stdin EOF terminate without waiting for more data. On disconnect, the client fails pending requests, discards partial frames and never matches an old reply against a restarted child.
 
