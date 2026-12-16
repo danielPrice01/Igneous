@@ -252,26 +252,42 @@ impl<W: Write> Session<W> {
             }}))?;
             return Ok(false);
         }
+        let discover = match params.get("discover") {
+            None => false,
+            Some(Value::Bool(discover)) => *discover,
+            Some(_) => {
+                self.error(Some(id), -32602, "discover must be a boolean")?;
+                return Ok(true);
+            }
+        };
         let root = Path::new(root);
         if !root.is_absolute() {
             self.error(Some(id), -32003, "workspace root must be absolute")?;
             return Ok(false);
         }
-        match Workspace::resolve(root, Some(root), None) {
-            Ok(workspace) => self.workspace = Some(Arc::new(workspace)),
+        let workspace = match Workspace::configured(root, (!discover).then_some(root)) {
+            Ok(workspace) => workspace,
             Err(error) => {
                 self.error(Some(id), -32003, &error.to_string())?;
                 return Ok(false);
             }
+        };
+        let mut result = json!({
+            "version":1,
+            "methods":["shutdown","workspace/completeHeading","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
+            "capabilities":{"graph_labels":true,"graph_center":true}
+        });
+        if params.get("discover").is_some() {
+            let Some(root) = workspace.root().to_str() else {
+                self.error(Some(id), -32003, "resolved workspace path is not UTF-8")?;
+                return Ok(false);
+            };
+            #[cfg(windows)]
+            let root = root.strip_prefix(r"\\?\").unwrap_or(root);
+            result["root"] = json!(root);
         }
-        self.result(
-            id,
-            json!({
-                "version":1,
-                "methods":["shutdown","workspace/completeHeading","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
-                "capabilities":{"graph_labels":true,"graph_center":true}
-            }),
-        )?;
+        self.workspace = Some(Arc::new(workspace));
+        self.result(id, result)?;
         Ok(true)
     }
 

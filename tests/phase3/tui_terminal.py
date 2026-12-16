@@ -121,14 +121,18 @@ class Terminal:
 
 
 @contextmanager
-def launch(binary, workspace, *filters):
+def launch(binary, workspace, *filters, config=None, explicit=None):
     master, slave = os.openpty()
     try:
         terminal = Terminal(master)
         terminal.resize(24, 100)
         env = {**os.environ, "TERM": "xterm-256color"}
+        env.pop("IGNEOUS_CONFIG", None)
+        if config is not None:
+            env["IGNEOUS_CONFIG"] = str(config)
+        override = ["--workspace", explicit] if explicit is not None else []
         terminal.process = subprocess.Popen(
-            [binary, "tui", "--no-color", *filters],
+            [binary, *override, "tui", "--no-color", *filters],
             cwd=workspace,
             env=env,
             stdin=slave,
@@ -333,6 +337,27 @@ def check_handoff(binary, workspace):
         terminal.expect_clean_exit(b"q")
 
 
+def check_configured_workspace(binary, workspace):
+    workspace.mkdir()
+    (workspace / ".igneous").mkdir()
+    (workspace / "configured").mkdir()
+    (workspace / "explicit").mkdir()
+    (workspace / "vault.md").write_text("# Vault", encoding="utf-8")
+    (workspace / "configured/selected.md").write_text("# Configured", encoding="utf-8")
+    (workspace / "configured/hidden.md").write_text("# Excluded", encoding="utf-8")
+    (workspace / "explicit/override.md").write_text("# Explicit", encoding="utf-8")
+    config = workspace / "user config.yaml"
+    text = "workspace: configured\nexclude: [hidden.md]\n"
+    config.write_text(text, encoding="utf-8")
+    with launch(binary, workspace, config=config) as terminal:
+        terminal.expect("configured TUI workspace", b"Documents (1)", b"selected.md")
+        terminal.expect_clean_exit(b"q")
+    with launch(binary, workspace, config=config, explicit="explicit") as terminal:
+        terminal.expect("explicit TUI workspace", b"Documents (1)", b"override.md")
+        terminal.expect_clean_exit(b"q")
+    assert config.read_text(encoding="utf-8") == text
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="absolute path to the igneous binary")
@@ -389,6 +414,7 @@ def main():
         handoff_workspace.mkdir()
         (handoff_workspace / ".igneous").mkdir()
         check_handoff(args.binary, handoff_workspace)
+        check_configured_workspace(args.binary, workspace / "configuration")
     print("TUI terminal smoke test passed")
 
 

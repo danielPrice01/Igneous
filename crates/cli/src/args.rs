@@ -80,7 +80,7 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
     ),
 ];
 
-const GLOBAL: &str = "Global options (before COMMAND):\n  --workspace DIR  Select an existing root (default: nearest vault or current directory)\n  --json           Emit one JSON v1 response (default: human output)\n";
+const GLOBAL: &str = "Global options (before COMMAND):\n  --workspace DIR  Select an existing root (overrides the configured root)\n  --json           Emit one JSON v1 response (default: human output)\n\nWithout --workspace, use IGNEOUS_CONFIG's workspace, the nearest vault, or the current directory.\n";
 const FILTERS: &str = "Filters (repeatable, default: none):\n  --tag-all TAG    Require every supplied label\n  --tag-any TAG    Require at least one supplied label\n  --exclude-tag TAG  Reject documents with any supplied label\n";
 const METADATA_FILTERS: &str = "\nMetadata filters (combined with label filters):\n  --year YEAR    Match the exact integer publication year\n  --status STATUS  Match the exact reading status\n  --author AUTHOR  Require an exact author name (repeatable; require all)\n";
 

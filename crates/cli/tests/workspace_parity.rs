@@ -68,6 +68,7 @@ fn check(root: &Path, backend: &Path, count: usize, title: &str, tag: &str) {
 
     let output = Command::new(env!("CARGO_BIN_EXE_igneous"))
         .current_dir(root)
+        .env_remove("IGNEOUS_CONFIG")
         .args(["--json", "list"])
         .output()
         .unwrap();
@@ -80,6 +81,7 @@ fn check(root: &Path, backend: &Path, count: usize, title: &str, tag: &str) {
     assert_eq!(listed["data"]["documents"], json!(expected));
     let tags = Command::new(env!("CARGO_BIN_EXE_igneous"))
         .current_dir(root)
+        .env_remove("IGNEOUS_CONFIG")
         .args(["--json", "tags"])
         .output()
         .unwrap();
@@ -98,6 +100,7 @@ fn check(root: &Path, backend: &Path, count: usize, title: &str, tag: &str) {
     assert_eq!(tags["data"]["tags"], json!(ordered_labels));
     let validated = Command::new(env!("CARGO_BIN_EXE_igneous"))
         .current_dir(root)
+        .env_remove("IGNEOUS_CONFIG")
         .args(["--json", "validate"])
         .output()
         .unwrap();
@@ -108,6 +111,7 @@ fn check(root: &Path, backend: &Path, count: usize, title: &str, tag: &str) {
     assert_eq!(diagnostic["code"], core.diagnostics()[0].code);
 
     let mut child = Command::new(backend)
+        .env_remove("IGNEOUS_CONFIG")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -181,6 +185,7 @@ fn check(root: &Path, backend: &Path, count: usize, title: &str, tag: &str) {
         let expected = json!({"nodes":nodes,"edges":edges});
         let output = Command::new(env!("CARGO_BIN_EXE_igneous"))
             .current_dir(root)
+            .env_remove("IGNEOUS_CONFIG")
             .args(["--json", "graph"])
             .args(flags)
             .output()

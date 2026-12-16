@@ -131,7 +131,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
         return Err(Failure::new(2, "usage", "tui requires a terminal".into()));
     }
     let current = std::env::current_dir().map_err(Failure::io)?;
-    let workspace = Workspace::resolve(&current, root.as_deref(), None).map_err(Failure::io)?;
+    let workspace = Workspace::configured(&current, root.as_deref()).map_err(Failure::io)?;
     let single_note = match command {
         Command::Inspect | Command::Validate => options.operand.as_deref(),
         _ => None,

@@ -25,10 +25,11 @@ igneous [--workspace DIR] tui [FILTER ...] [--no-color] [--editor EXE] [--nvim-s
 ```
 
 Help/version are plain text and require no workspace. No arguments prints
-usage with exit 2. Explicit `DIR` takes precedence; otherwise select the
+usage with exit 2. Explicit `DIR` takes precedence over the root in
+[`IGNEOUS_CONFIG`](workspace.md#shared-configuration); otherwise select the
 nearest explicitly initialized ancestor, or the current directory when no
-marker exists. Configuration-file root selection is deferred to G06. Scanning
-never creates a marker. Paths supplied as note identifiers are workspace-relative
+marker exists. Configured exclusions apply with either root. Scanning never
+creates a marker. Paths supplied as note identifiers are workspace-relative
 and cannot escape. Use `--` before a note path starting with a hyphen.
 
 | Command | Success `data` object / behavior |

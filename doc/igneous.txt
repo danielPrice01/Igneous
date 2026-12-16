@@ -55,7 +55,10 @@ COMMANDS                                                    *igneous-commands*
 
                                                                *:IgneousRefresh*
 :IgneousRefresh [DIR]   Scan the selected workspace and report its note count.
-                        DIR defaults to Neovim's current working directory.
+                        Without DIR use the shared workspace configuration,
+                        then the nearest vault or current working directory.
+                        Set IGNEOUS_CONFIG to the absolute path of a shared
+                        YAML file (optional workspace and exclude keys).
                         Starts the optional live index on demand. Later
                         calls refresh it immediately. Does not write notes.
                         Backend requests time out after ten seconds.
@@ -71,7 +74,7 @@ COMMANDS                                                    *igneous-commands*
 
                                                                  *:IgneousGraph*
 :IgneousGraph [MODE] [FILTERS_JSON]
-                        Refresh the working-directory workspace and open
+                        Refresh the selected default workspace and open
                         its graph in a read-only split below the current
                         window. MODE is `unicode` (default) or `ascii`.
                         All indexed notes appear, including isolated notes.
@@ -118,7 +121,7 @@ COMMANDS                                                    *igneous-commands*
                                                             *:IgneousFollowLink*
 :IgneousFollowLink      Follow the Markdown or supported wiki link under the
                         cursor in the current window. Use a saved UTF-8
-                        Markdown note with LF or CRLF in the working directory.
+                        Markdown note with LF or CRLF in the selected workspace.
                         Use `:IgneousRefresh` first if another workspace is
                         being watched.
                         The backend resolves local notes and heading anchors.

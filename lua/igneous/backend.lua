@@ -1,5 +1,6 @@
 local M = {}
 local active
+local probes = {}
 local limit = 1048576
 local poll_interval = 500
 local path_limit = 16
@@ -64,15 +65,19 @@ local function fail(state, err)
   end
 end
 
-local function send(state, method, params)
-  state.id = state.id + 1
-  state.pending = method
-  local encoded, frame = pcall(vim.json.encode, {
+local function encode_request(id, method, params)
+  return vim.json.encode({
     jsonrpc = "2.0",
-    id = state.id,
+    id = id,
     method = method,
     params = params,
   })
+end
+
+local function send(state, method, params)
+  state.id = state.id + 1
+  state.pending = method
+  local encoded, frame = pcall(encode_request, state.id, method, params)
   if not encoded or #frame > limit or not pcall(state.process.write, state.process, frame .. "\n") then
     fail(state, "could not send backend request: " .. method)
     return
@@ -83,6 +88,104 @@ local function send(state, method, params)
       fail(state, "backend request timed out: " .. method)
     end
   end, 10000)
+end
+
+local function normalize_root(path)
+  return vim.fs.normalize(path, { expand_env = false })
+end
+
+local function resolved_root(result, requested)
+  if type(result.root) == "string" and not result.root:find("\0", 1, true) then
+    local absolute
+    if vim.fn.has("win32") == 1 then
+      absolute = result.root:match("^%a:[/\\]")
+    else
+      absolute = result.root:sub(1, 1) == "/"
+    end
+    if absolute then
+      return normalize_root(result.root), true
+    end
+  end
+  if result.root == nil and (not vim.env.IGNEOUS_CONFIG or vim.env.IGNEOUS_CONFIG == "") then
+    -- Older backends used the supplied directory directly.
+    return requested, false
+  end
+  return nil
+end
+
+--- Resolve a default workspace without switching or scanning the live index.
+function M.resolve_workspace(executable, start_dir, done)
+  if next(probes) then
+    done(nil, "workspace resolution is already running")
+    return
+  end
+  start_dir = normalize_root(start_dir)
+  local key = {}
+  local ok, initialize = pcall(encode_request, 1, "initialize", {
+    versions = { 1 },
+    root = start_dir,
+    discover = true,
+  })
+  if not ok or #initialize > limit then
+    done(nil, "could not encode workspace directory")
+    return
+  end
+  local stdout, invalid = "", false
+  local started, process = pcall(
+    vim.system,
+    { executable },
+    {
+      stdin = initialize .. "\n" .. encode_request(2, "shutdown", vim.empty_dict()) .. "\n",
+      timeout = 10000,
+      stderr = false,
+      stdout = function(err, data)
+        if err or (data and #stdout + #data > limit + 1) then
+          invalid = true
+        elseif data and not invalid then
+          stdout = stdout .. data
+        end
+      end,
+    },
+    vim.schedule_wrap(function(exit)
+      if not probes[key] then
+        return
+      end
+      probes[key] = nil
+      if invalid or exit.code ~= 0 then
+        done(nil, "could not resolve the workspace with the backend")
+        return
+      end
+      local first, second = stdout:match("^([^\n]+)\n([^\n]*)")
+      local decoded, message = pcall(vim.json.decode, first or "")
+      if not decoded or type(message) ~= "table" or message.jsonrpc ~= "2.0" or message.id ~= 1 then
+        done(nil, "backend sent an invalid workspace reply")
+      elseif type(message.error) == "table" and type(message.error.message) == "string" then
+        done(nil, vim.fn.strtrans(message.error.message))
+      elseif type(message.result) == "table" and message.result.version == 1 then
+        local decoded_shutdown, shutdown = pcall(vim.json.decode, second or "")
+        if
+          not decoded_shutdown
+          or type(shutdown) ~= "table"
+          or shutdown.jsonrpc ~= "2.0"
+          or shutdown.id ~= 2
+          or shutdown.result ~= vim.NIL
+          or stdout ~= first .. "\n" .. second .. "\n"
+        then
+          done(nil, "backend sent an invalid workspace shutdown reply")
+          return
+        end
+        local root, canonical = resolved_root(message.result, start_dir)
+        done(root, root == nil and "backend could not resolve the configured workspace" or nil, canonical)
+      else
+        done(nil, "backend sent an incompatible workspace reply")
+      end
+    end)
+  )
+  if not started then
+    done(nil, "could not start backend executable")
+    return
+  end
+  probes[key] = process
 end
 
 local function watch(state)
@@ -214,6 +317,16 @@ local function reply(state, frame)
 
   local result = message.result
   if method == "initialize" and type(result) == "table" and result.version == 1 then
+    local root = resolved_root(result, state.start_dir)
+    if not root then
+      fail(state, "backend could not resolve the configured workspace")
+      return
+    end
+    if state.pinned and root ~= state.start_dir then
+      fail(state, "the workspace changed before the backend could open it")
+      return
+    end
+    state.root = root
     local methods = vim.islist(result.methods) and result.methods or {}
     state.methods = methods
     state.supports_graph = vim.tbl_contains(methods, "workspace/graph")
@@ -336,17 +449,22 @@ local function start(state)
     desc = "Close the Igneous backend on editor exit",
     callback = M.stop,
   })
-  send(state, "initialize", { versions = { 1 }, root = state.root })
+  send(state, "initialize", { versions = { 1 }, root = state.start_dir, discover = state.discover })
 end
 
 -- on_background_error, when supplied, reports one fatal failure of an established live session.
-function M.refresh(executable, root, done, on_background_error)
+function M.refresh(executable, root, done, on_background_error, selection)
+  root = normalize_root(root)
+  local discover = selection == "discover"
   if active then
     if active.done or active.graph_done or active.link_request then
       done(nil, "backend already has a foreground request")
       return
     end
-    if active.executable == executable and active.root == root then
+    if
+      active.executable == executable
+      and ((active.start_dir == root and active.discover == discover) or (not discover and active.root == root))
+    then
       active.done = done
       active.on_background_error = on_background_error or active.on_background_error
       if not active.pending then
@@ -362,13 +480,16 @@ function M.refresh(executable, root, done, on_background_error)
   end
   start({
     executable = executable,
-    root = root,
+    start_dir = root,
+    discover = discover,
+    pinned = selection == "pinned",
     done = done,
     on_background_error = on_background_error,
   })
 end
 
 local function link_request(executable, root, method, params, done)
+  root = normalize_root(root)
   local request = { method = method, params = params, done = done }
   if active then
     if
@@ -395,7 +516,9 @@ local function link_request(executable, root, method, params, done)
   end
   start({
     executable = executable,
-    root = root,
+    start_dir = root,
+    discover = false,
+    pinned = true,
     link_request = request,
   })
 end
@@ -440,7 +563,7 @@ function M.graph(executable, root, query, done, on_background_error)
       params = vim.tbl_extend("force", query, { include_labels = true })
     end
     send(state, "workspace/graph", params)
-  end, on_background_error)
+  end, on_background_error, "pinned")
 end
 
 -- Read the latest status without starting a process.
@@ -463,6 +586,10 @@ function M.contains(path)
 end
 
 function M.stop()
+  for key, process in pairs(probes) do
+    probes[key] = nil
+    pcall(process.kill, process, 15)
+  end
   local state = active
   if not state or not release(state) or state.exited then
     return

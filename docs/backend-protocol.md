@@ -3,7 +3,7 @@
 `igneous-backend` is a private subprocess for Neovim integration. The editor
 starts it for `:IgneousRefresh`. It stays active to watch that workspace
 until the editor switches roots, stops the backend or exits. The command
-defaults to the working directory; callers can pass a directory explicitly.
+starts root discovery at the working directory unless given an explicit path.
 Rendering does not start the subprocess. With a version 1 backend that
 does not advertise `workspace/watch`, the editor uses one-shot refreshes.
 
@@ -25,6 +25,15 @@ Example transcript, one frame per line, alternating client and server:
 ```
 
 `initialize` is the first and only handshake. `versions` is a nonempty array of integer application versions; select the highest common version. `root` is an existing absolute native directory path (on Windows, for example, JSON `"C:\\Notes"`). Return supported post-handshake request methods. An unsupported version returns `-32001` with `data.supported:[1]`, then exits. Invalid root returns `-32003`, then exits. The client waits for success before sending workspace calls. Out-of-state requests get `-32002`. Further workspace methods require documented schemas before advertisement.
+
+The optional boolean `discover` treats `root` as the starting directory
+when true and as an explicit root when false. Omission preserves explicit
+selection and the original response shape. If the flag is supplied, the
+response adds `root`, the resolved absolute directory. The backend applies
+the same `IGNEOUS_CONFIG` validation and exclusions as the CLI and TUI.
+Configuration errors return `-32003` and terminate initialization. An
+editor may query the root without scanning by initializing a short-lived
+session and shutting it down.
 
 `workspace/refresh` atomically replaces the session's in-memory snapshot after a successful scan and returns its nonnegative integer document count. Serialize scans and publication per workspace: a later refresh cannot start its scan until the preceding refresh has published, failed or been cancelled. Reconcile watcher events received during a scan before declaring the workspace up to date. Test with a changed note and a second refresh while the first scan is paused; the final snapshot must contain the change. Content diagnostics are not transport failures.
 

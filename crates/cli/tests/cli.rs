@@ -22,6 +22,7 @@ impl Fixture {
     fn cli(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_igneous"))
             .current_dir(&self.0)
+            .env_remove("IGNEOUS_CONFIG")
             .args(args)
             .output()
             .unwrap()
@@ -43,6 +44,68 @@ impl Fixture {
         assert_eq!(response["ok"], status == 0);
         response[if status == 0 { "data" } else { "error" }].clone()
     }
+}
+
+#[test]
+fn shared_config_selects_root_and_applies_literal_exclusions() {
+    let fixture = Fixture::new();
+    for dir in [
+        ".igneous",
+        "configured",
+        "configured/draft notes",
+        "explicit",
+    ] {
+        fs::create_dir(fixture.0.join(dir)).unwrap();
+    }
+    fs::write(fixture.0.join("vault.md"), "# Vault").unwrap();
+    fs::write(fixture.0.join("configured/only.md"), "# Configured").unwrap();
+    fs::write(
+        fixture.0.join("configured/draft notes/skip.md"),
+        "# Excluded",
+    )
+    .unwrap();
+    fs::write(fixture.0.join("explicit/override.md"), "# Explicit").unwrap();
+    let config = fixture.0.join("shared config.yaml");
+    let original = "workspace: configured\nexclude: [draft notes]\nunknown: {preserved: true}\n";
+    fs::write(&config, original).unwrap();
+
+    let call = |status, args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_igneous"))
+            .current_dir(&fixture.0)
+            .env("IGNEOUS_CONFIG", &config)
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(
+        call(0, &["list"])["data"]["documents"],
+        json!([
+            {"path":"only.md","title":"only","tags":[]}
+        ])
+    );
+    assert_eq!(
+        call(0, &["--workspace", "explicit", "list"])["data"]["documents"],
+        json!([{"path":"override.md","title":"override","tags":[]}])
+    );
+    assert_eq!(fs::read_to_string(&config).unwrap(), original);
+    fs::write(&config, "exclude: [../outside]\n").unwrap();
+    let error = call(3, &["list"]);
+    assert!(error["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("exclude"));
+    fs::write(&config, "workspace: [not, a, root]\n").unwrap();
+    assert_eq!(call(3, &["list"])["error"]["code"], "io");
+    fs::write(&config, "workspace: first\nworkspace: second\n").unwrap();
+    assert_eq!(call(3, &["list"])["error"]["code"], "io");
+    fs::write(&config, vec![b' '; 64 * 1024 + 1]).unwrap();
+    assert!(call(3, &["list"])["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("64 KiB"));
 }
 
 impl Drop for Fixture {
@@ -795,6 +858,7 @@ fn implicit_workspace_uses_the_nearest_vault_and_explicit_root_wins() {
     let run = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_igneous"))
             .current_dir(fixture.0.join("sub"))
+            .env_remove("IGNEOUS_CONFIG")
             .args(args)
             .output()
             .unwrap();

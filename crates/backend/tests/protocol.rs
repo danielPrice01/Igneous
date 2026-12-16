@@ -21,13 +21,22 @@ struct Backend {
 
 impl Backend {
     fn start() -> Self {
+        Self::start_with_config(false)
+    }
+
+    fn start_with_config(configured: bool) -> Self {
         let root = std::env::temp_dir().join(format!(
             "igneous backend 風 {}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&root).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_igneous-backend"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_igneous-backend"));
+        command.env_remove("IGNEOUS_CONFIG");
+        if configured {
+            command.env("IGNEOUS_CONFIG", root.join("config.yaml"));
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -79,6 +88,41 @@ impl Backend {
         assert_eq!(reply["id"], id);
         reply
     }
+}
+
+#[test]
+fn configured_backend_reports_the_resolved_root_and_indexes_it() {
+    let mut backend = Backend::start_with_config(true);
+    fs::create_dir(backend.root.join("configured")).unwrap();
+    fs::write(
+        backend.root.join("config.yaml"),
+        "workspace: configured\nexclude: [skip.md]\n",
+    )
+    .unwrap();
+    fs::write(backend.root.join("configured/keep.md"), "# Keep").unwrap();
+    fs::write(backend.root.join("configured/skip.md"), "# Skip").unwrap();
+    fs::write(
+        backend.root.join("elsewhere.md"),
+        "# Not in the configured root",
+    )
+    .unwrap();
+    let mut init = backend.init(&[1]);
+    init["params"]["discover"] = json!(true);
+    backend.send(init);
+    let response = backend.reply();
+    let actual = PathBuf::from(response["result"]["root"].as_str().unwrap());
+    assert_eq!(
+        actual.canonicalize().unwrap(),
+        backend.root.join("configured").canonicalize().unwrap()
+    );
+    assert_eq!(
+        backend.call(2, "workspace/refresh", json!({}))["result"],
+        json!({"documents": 1})
+    );
+    assert_eq!(
+        backend.call(3, "workspace/graph", json!({}))["result"]["nodes"],
+        json!(["keep.md"])
+    );
 }
 
 impl Drop for Backend {

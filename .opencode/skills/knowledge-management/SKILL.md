@@ -80,11 +80,17 @@ igneous tui --help
 
 Place optional `--workspace DIR` and `--json` before the command. `DIR` is an
 existing directory, absolute or relative to the working directory. Without it,
-Igneous selects the nearest ancestor (including the current directory) with a
-real `.igneous` directory, or the current directory if no marker exists. The CLI
-does not read a workspace configuration file. Windows currently requires a local
-drive path. `PATH` is a workspace-relative note identifier; use `--` before a
-positional path starting with `-`. Quote arguments containing spaces.
+Igneous first tries the configured root, then the nearest ancestor (including
+the current directory) with a real `.igneous` directory, then the current
+directory. Set `IGNEOUS_CONFIG` to the absolute path of a UTF-8 YAML mapping
+to configure the CLI, TUI and Neovim backend together. Optional `workspace`
+is a path resolved relative to the frontend's working directory; optional
+`exclude` is a list of literal workspace-relative paths, applied even with
+an explicit root. For example, `workspace: notes` and `exclude: [drafts]`.
+Configuration is read-only; unset the variable to use discovery alone.
+Windows currently requires a local drive path. `PATH` is a workspace-relative
+note identifier; use `--` before a positional path starting with `-`.
+Quote arguments containing spaces.
 
 `list`, `search`, `grep`, `graph` and `tui` accept repeatable filters. `--tag-all TAG` requires every supplied label,
 `--tag-any TAG` requires at least one if present, and `--exclude-tag TAG`
@@ -207,11 +213,11 @@ Buffers above 2,000 lines or 64 KiB of buffer text stay in source view.
 | Neovim command | Use |
 | --- | --- |
 | `:IgneousToggle` | Toggle rendering for the current eligible buffer, including any other split displaying it. Run it again to restore rendering. The setting lasts until the buffer detaches, such as when it unloads. Takes no arguments and does not write the note. |
-| `:IgneousRefresh [DIR]` | Start a read-only live workspace index with the private `igneous-backend` executable and report the note count. `DIR` defaults to Neovim's current working directory. Later calls request an immediate refresh. Older backends without watch support perform one-shot scans. |
-| `:IgneousGraph [MODE] [FILTERS_JSON]` | Refresh the working-directory workspace and open a read-only graph split. `MODE` defaults to `unicode`; use `ascii` for ASCII arrows. The view includes isolated notes and directed resolved links. Filters are optional exact label arrays named `all`, `any`, and `exclude`, e.g. `:IgneousGraph ascii {"all":["systems"],"exclude":["archived"]}`. Omit filters to clear. Close with `:close`. Requires a graph-capable backend. |
+| `:IgneousRefresh [DIR]` | Start a read-only live workspace index with the private `igneous-backend` executable and report the note count. An explicit `DIR` wins; otherwise it uses the same root precedence as the CLI. Later calls request an immediate refresh. Older backends without watch support perform one-shot scans. |
+| `:IgneousGraph [MODE] [FILTERS_JSON]` | Refresh the default workspace selected from the current working directory and open a read-only graph split. `MODE` defaults to `unicode`; use `ascii` for ASCII arrows. The view includes isolated notes and directed resolved links. Filters are optional exact label arrays named `all`, `any`, and `exclude`, e.g. `:IgneousGraph ascii {"all":["systems"],"exclude":["archived"]}`. Omit filters to clear. Close with `:close`. Requires a graph-capable backend. |
 | `:IgneousLocalGraph [MODE] [FILTERS_JSON]` | Open the current indexed note, or the note on the cursor's graph row, with its incoming and outgoing one-hop neighbors and their explicit links. Uses the same modes and filters as `:IgneousGraph`. The center must match the filters. Requires a backend with local graph support. |
 | `:IgneousGraphOpen` | Open the note on the cursor's graph note or link row in a split; `:close` returns to the graph. Opt in with `graph_open_on_enter = true` to use Enter in new graph buffers where Enter is unmapped. |
-| `:IgneousFollowLink` | Follow the local Markdown or supported wiki link under the cursor, including its heading, in the current window. Requires a compatible backend and a saved UTF-8 note with LF or CRLF in the working-directory workspace. Use `:IgneousRefresh` first if another workspace is being watched. Ambiguous links, stale or modified position buffers, and texts exceeding the backend reply limit are rejected. Installs no mapping. |
+| `:IgneousFollowLink` | Follow the local Markdown or supported wiki link under the cursor, including its heading, in the current window. Requires a compatible backend and a saved UTF-8 note with LF or CRLF in the default workspace. Use `:IgneousRefresh` first if another workspace is being watched. Ambiguous links, stale or modified position buffers, and texts exceeding the backend reply limit are rejected. Installs no mapping. |
 | `:IgneousCompleteLink` | In Insert mode, suggest local note destinations after `[[` or `[text](` using the native completion menu. Type `#` after a path to complete heading IDs from its saved note, or use `[[#` or `[text](#` for the current note's saved headings. Requires a compatible backend, the Markdown parsers, and an existing source note in a buffer of at most 2,000 lines and 64 KiB; unsaved buffer edits are allowed. Skips code examples and inserts only the destination or fragment. Bind it with `vim.keymap.set("i", "<F8>", "<Cmd>IgneousCompleteLink<CR>")`; existing completion settings and mappings remain in place. |
 | `:IgneousTags JSON_ARRAY` | Replace the current note's tags with a JSON array of exact strings, e.g. `:IgneousTags ["systems/io", "to read"]`. `[]` clears tags. The change is one undo step in the buffer and requires `:write` to save. Start from a saved, unchanged regular UTF-8 note with LF or CRLF (up to 8 MiB). Malformed metadata and replacements that would discard comments are refused. If the file changes on disk before saving, reload and apply the edit again. |
 | `:checkhealth igneous` | Check the Neovim version requirement, whether the parsers can load, lifecycle status and the latest reported Igneous error, if any. Does not start rendering. |

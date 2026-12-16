@@ -11,6 +11,36 @@ directory and canonicalize successfully.
 On Windows, the current implementation requires a local drive path. UNC and
 device namespace roots are rejected before discovery or initialization.
 
+## Shared configuration
+
+Set `IGNEOUS_CONFIG` to the **absolute path** of a YAML file to apply the same
+workspace configuration to the CLI, TUI and Neovim backend. An unset or empty
+variable means no configuration. No file is discovered or created automatically.
+
+```yaml
+workspace: notes
+exclude:
+  - drafts
+  - "reference/private note.md"
+```
+
+Both keys are optional. `workspace` is a nonempty path string. An explicit
+`--workspace DIR` or `:IgneousRefresh DIR` wins over it; otherwise the configured
+root wins over vault discovery. Relative roots are resolved from the frontend's
+working directory. `exclude` is a list of literal workspace-relative paths and
+applies even when the root is explicitly selected. It adds to any caller-supplied
+exclusions. Use `/` as the portable separator; globs and parent traversal are
+unsupported.
+
+The file is read as bounded UTF-8 YAML (up to 64 KiB) with the same safe
+mapping, duplicate-key and YAML type rules as note metadata, without
+frontmatter fences. Unknown keys are ignored. Invalid files or known values
+produce a diagnostic; configuration is never rewritten. To reload changed
+configuration in Neovim, tear down and set up the integration again. Existing
+graph buffers stay tied to the workspace in which they were opened.
+
+## Vaults
+
 A vault is marked by a directory named `.igneous` directly under the root. The
 directory's existence is the marker; the core does not read or create contents
 inside it. An explicit initialization creates that directory as a single

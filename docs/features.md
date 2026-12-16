@@ -73,7 +73,7 @@ Baseline: `3a90f65`, before integration of parallel Phase 0 work. Requirements r
 | G03 | E | 0–6 | Compatibility | P0 | Record versions and behavioral assertions for every §6 plugin, stock and representative combinations, headless plus attached UI. See staged matrix in plan. | [Phase 1 stock and pinned owner fixtures passed locally](compatibility.md); later feature-specific checks remain open |
 | G04 | H | 2–6 | Automation CLI | F01 | Exercise real agent JSON workflows from initial validation/tag/metadata/index operations through related and duplicate detection; stable errors, explicit writes only. | Open: later slices require C09 and E05 |
 | G05 | H | 0–6 | Skill Steward | P0 | Reconcile portable skill and examples with actual schemas, definitions and recursive help; test isolated examples, all flags/aliases/defaults and side effects at each phase gate. | [Phase 0 update and review](phase-0.md); future phase gates and research workflow open |
-| G06 | H | 4 | Configuration | B01, G01 | Apply same workspace/precedence semantics across editor, CLI and TUI; test conflicting layers, unknown keys and invalid values without mutating user config. | Open |
+| G06 | H | 4 | Configuration | B01, G01 | Apply same workspace/precedence semantics across editor, CLI and TUI; test conflicting layers, unknown keys and invalid values without mutating user config. | Implemented via `IGNEOUS_CONFIG`; `rust G06`, headless editor, TUI PTY, both macOS lanes, pinned owner checks, Linux/Windows cross-target compilation and independent review passed. Restart the editor integration to reload changed configuration. |
 
 ## Evidence and phase closure
 

@@ -136,7 +136,7 @@ local function refresh(request)
     else
       vim.notify(("Igneous: indexed %d documents"):format(documents))
     end
-  end, report_backend_error)
+  end, report_backend_error, request.args == "" and "discover" or nil)
 end
 
 local function edit_tags(request)
@@ -166,12 +166,17 @@ local function graph_lstat(path, callback)
   return vim.uv.fs_lstat(path, callback)
 end
 
-local function pin_graph_workspace(root, done)
+local function pin_graph_workspace(root, done, canonical)
   realpath(
     root,
     vim.schedule_wrap(function(_, directory)
       if not directory then
-        done(nil)
+        done(nil, "could not open the selected workspace")
+        return
+      end
+      directory = vim.fs.normalize(directory, { expand_env = false })
+      if canonical and directory ~= root then
+        done(nil, "the workspace changed after discovery")
         return
       end
       graph_lstat(
@@ -202,7 +207,7 @@ local function resolve_graph_path(root, name, done)
       if vim.startswith(path, prefix) then
         done(path:sub(#prefix + 1), nil, path)
       else
-        done(nil, "current note is outside the working-directory workspace")
+        done(nil, "current note is outside the selected workspace")
       end
     end)
   )
@@ -291,25 +296,41 @@ local function open_graph_note()
   end)
 end
 
-local function source_workspace(name, current, done)
-  pin_graph_workspace(vim.fn.getcwd(), function(workspace)
+local function resolve_workspace(executable, start, current, done)
+  backend = backend or require("igneous.backend")
+  backend.resolve_workspace(executable, start, function(root, err, canonical)
     if not current() then
       return
     end
-    if not workspace then
-      report_backend_error("could not resolve the working-directory workspace")
+    if not root then
+      report_backend_error(err or "could not resolve the workspace")
       return
     end
-    resolve_graph_path(workspace.path, name, function(relative, err, source)
+    done(root, canonical)
+  end)
+end
+
+local function source_workspace(executable, name, current, done)
+  resolve_workspace(executable, vim.fn.getcwd(), current, function(root, canonical)
+    pin_graph_workspace(root, function(workspace, pin_error)
       if not current() then
         return
       end
-      if relative then
-        done(workspace, relative, source)
-      else
-        report_backend_error(err)
+      if not workspace then
+        report_backend_error(pin_error or "could not open the selected workspace")
+        return
       end
-    end)
+      resolve_graph_path(workspace.path, name, function(relative, err, source)
+        if not current() then
+          return
+        end
+        if relative then
+          done(workspace, relative, source)
+        else
+          report_backend_error(err)
+        end
+      end)
+    end, canonical)
   end)
 end
 
@@ -339,7 +360,7 @@ local function follow_link()
       and not vim.bo[buf].modified
       and vim.deep_equal(api.nvim_win_get_cursor(win), cursor)
   end
-  source_workspace(name, still_selected, function(workspace, relative, source)
+  source_workspace(options.backend, name, still_selected, function(workspace, relative, source)
     backend = backend or require("igneous.backend")
     local query = { source = relative, line = cursor[1], column = cursor[2] }
     backend.follow_link(options.backend, workspace.path, query, function(result, err)
@@ -408,7 +429,7 @@ local function complete_link()
       and api.nvim_buf_get_changedtick(buf) == tick
       and vim.deep_equal(api.nvim_win_get_cursor(win), cursor)
   end
-  source_workspace(name, current, function(workspace, relative)
+  source_workspace(options.backend, name, current, function(workspace, relative)
     backend = backend or require("igneous.backend")
     local request = backend.complete_link
     local query = { source = relative, query = context.query }
@@ -497,33 +518,40 @@ local function show_graph(request, local_graph)
       end
     end
   end
-  pin_graph_workspace(selected_workspace and selected_workspace.path or root, function(workspace)
-    if not still_current() then
-      return
-    end
-    if not workspace then
-      report_backend_error("could not resolve the working-directory workspace")
-      return
-    end
-    if selected_workspace and not same_graph_entry(selected_workspace.stat, workspace.stat) then
-      report_backend_error("the graph workspace was replaced; refresh the graph")
-      return
-    end
-    if not name then
-      request_graph(workspace, selected_path)
-      return
-    end
-    resolve_graph_path(workspace.path, name, function(center, err)
+  local function open_workspace(directory, canonical)
+    pin_graph_workspace(directory, function(workspace, pin_error)
       if not still_current() then
         return
       end
-      if center then
-        request_graph(workspace, center)
-      else
-        report_backend_error(err)
+      if not workspace then
+        report_backend_error(pin_error or "could not open the selected workspace")
+        return
       end
-    end)
-  end)
+      if selected_workspace and not same_graph_entry(selected_workspace.stat, workspace.stat) then
+        report_backend_error("the graph workspace was replaced; refresh the graph")
+        return
+      end
+      if not name then
+        request_graph(workspace, selected_path)
+        return
+      end
+      resolve_graph_path(workspace.path, name, function(center, err)
+        if not still_current() then
+          return
+        end
+        if center then
+          request_graph(workspace, center)
+        else
+          report_backend_error(err)
+        end
+      end)
+    end, canonical)
+  end
+  if selected_workspace then
+    open_workspace(selected_workspace.path, true)
+  else
+    resolve_workspace(options.backend, root, still_current, open_workspace)
+  end
 end
 
 ---@class IgneousOptions

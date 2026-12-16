@@ -8,6 +8,8 @@ use std::io;
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 
+mod config;
+
 /// An empty directory at the vault root is sufficient to mark the vault.
 pub const VAULT_MARKER: &str = ".igneous";
 
@@ -20,9 +22,19 @@ pub(crate) struct Discovery {
 #[derive(Debug)]
 pub struct Workspace {
     root: PathBuf,
+    exclusions: Vec<PathBuf>,
 }
 
 impl Workspace {
+    /// Select a workspace using the optional configuration named by
+    /// `IGNEOUS_CONFIG`, then apply its literal discovery exclusions.
+    pub fn configured(start: &Path, explicit: Option<&Path>) -> io::Result<Self> {
+        let config = config::Config::load()?;
+        let mut workspace = Self::resolve(start, explicit, config.root.as_deref())?;
+        workspace.exclusions = config.exclusions;
+        Ok(workspace)
+    }
+
     /// Select the explicit root, configured root, nearest vault, or the start.
     pub fn resolve(
         start: &Path,
@@ -44,6 +56,7 @@ impl Workspace {
             }
             return Ok(Self {
                 root: canonical_directory(&start.join(root))?,
+                exclusions: Vec::new(),
             });
         }
 
@@ -52,10 +65,14 @@ impl Workspace {
             if has_marker(&open_root(ancestor)?, ancestor)? {
                 return Ok(Self {
                     root: ancestor.to_owned(),
+                    exclusions: Vec::new(),
                 });
             }
         }
-        Ok(Self { root: start })
+        Ok(Self {
+            root: start,
+            exclusions: Vec::new(),
+        })
     }
 
     /// Return the canonical directory selected during resolution.
@@ -128,7 +145,8 @@ impl Workspace {
                         .iter()
                         .any(|reserved| name.eq_ignore_ascii_case(reserved))
                 });
-                if reserved || exclusions.contains(&relative) {
+                if reserved || exclusions.contains(&relative) || self.exclusions.contains(&relative)
+                {
                     continue;
                 }
                 if unicode_only && name.to_str().is_none() {

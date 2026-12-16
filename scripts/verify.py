@@ -42,6 +42,7 @@ RUST_TESTS = {
     "D07": ("links",),
     "F01": ("cli",),
     "G04": ("cli",),
+    "G06": ("cli",),
 }
 EDITOR_TESTS = {
     "G01": "lifecycle.lua",
@@ -215,6 +216,9 @@ def run(selector, directory, feature):
         live_workspace = directory / "live notes"
         live_workspace.mkdir()
         headless(ROOT / "tests/phase2/live_index.lua", live_workspace, ROOT, executable)
+        config_workspace = directory / "configured workspace"
+        config_workspace.mkdir()
+        headless(ROOT / "tests/phase4/workspace_config.lua", config_workspace, ROOT, executable)
     elif selector in ("tags", "tui"):
         target = directory / "target"
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(target)}
@@ -239,7 +243,7 @@ def run(selector, directory, feature):
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(directory / "target")}
         if feature:
             targets = [arg for name in RUST_TESTS[feature] for arg in ("--test", name)]
-            package = "igneous" if feature in ("F01", "G04") else "igneous-core"
+            package = "igneous" if feature in ("F01", "G04", "G06") else "igneous-core"
             check("cargo", "test", "--offline", "--locked", "-p", package, *targets, env=env)
             if feature == "B01":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "workspace::", env=env)
@@ -251,6 +255,8 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "complete_link", env=env)
             if feature == "D06":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "complete_heading", env=env)
+            if feature == "G06":
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "configured_backend", env=env)
             search_test = {
                 "D01": "fuzzy_search_",
                 "D02": "full_text_grep_",
@@ -276,6 +282,8 @@ def run(selector, directory, feature):
 
 
 def main():
+    # Dedicated fixtures supply their own configuration to child processes.
+    os.environ.pop("IGNEOUS_CONFIG", None)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("selector", nargs="?", choices=("all", *CHECKS, "owner"), default="all")
     parser.add_argument("feature", nargs="?", help="optional feature ID for editor, rust or ledger, or owner profile")
