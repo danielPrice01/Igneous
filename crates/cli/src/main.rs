@@ -190,6 +190,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                 tui::run(
                     &workspace,
                     Graph::filtered(&index, labels),
+                    options.metadata_sort(),
                     options.no_color,
                     options
                         .editor
@@ -217,11 +218,15 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                     .ok_or_else(|| Failure::new(2, "usage", "QUERY must not be empty".into()))?;
                 return Ok(document_report(documents));
             }
-            Ok(document_report(
-                index
-                    .documents(Filter::default())
-                    .filter(|document| filter.matches(document)),
-            ))
+            let documents = index
+                .documents(Filter::default())
+                .filter(|document| filter.matches(document));
+            if let Some(sort) = options.metadata_sort() {
+                let mut sorted: Vec<_> = documents.collect();
+                sort.sort(&mut sorted);
+                return Ok(document_report(sorted));
+            }
+            Ok(document_report(documents))
         }
         Command::Tags => {
             let tags: BTreeSet<_> = index

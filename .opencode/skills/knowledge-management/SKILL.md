@@ -26,7 +26,7 @@ igneous [--workspace DIR] [--json] doctor
 igneous doctor --help
 igneous [--workspace DIR] [--json] refresh
 igneous refresh --help
-igneous [--workspace DIR] [--json] list [FILTER ...]
+igneous [--workspace DIR] [--json] list [FILTER ...] [--sort-by FIELD [--descending]]
 igneous list --help
 igneous [--workspace DIR] [--json] search QUERY [FILTER ...]
 igneous search --help
@@ -42,7 +42,7 @@ igneous [--workspace DIR] [--json] related PATH
 igneous related --help
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous validate --help
-igneous [--workspace DIR] tui [FILTER ...] [--no-color] [--editor EXE] [--nvim-server ADDR]
+igneous [--workspace DIR] tui [FILTER ...] [--sort-by FIELD [--descending]] [--no-color] [--editor EXE] [--nvim-server ADDR]
 igneous tui --help
 ```
 
@@ -52,7 +52,7 @@ igneous tui --help
 | `--version` | Print the executable version without scanning a workspace. |
 | `doctor` | Check workspace access and scanning; returns `checks` with `name`, `ok` and `message`. |
 | `refresh` | Scan again and return the integer `documents` count. The process keeps no persistent index and does not refresh an editor session. |
-| `list` | Return `documents` ordered by UTF-8 path, each with `path`, `title`, and `tags`. Title falls back to the filename stem. An empty result succeeds. |
+| `list` | Return `documents`, each with `path`, `title`, and `tags`, ordered by UTF-8 path by default. Title falls back to the filename stem. An empty result succeeds. |
 | `search QUERY` | Find documents by fuzzy title or relative path; returns the same rows as `list` in relevance order. Does not search note contents. |
 | `grep TEXT` | Find literal text in Markdown source, including frontmatter. Returns `matches` with `path`, one-based `line`, and the full line `text` without its terminator, ordered by path then line. |
 | `graph` | Return `nodes`, an array of relative paths including isolated notes, and `edges`, an array of unique directed `{from,to}` pairs for resolved explicit links between retained nodes. Nodes are ordered by UTF-8 path and edges by `from` then `to`. An empty graph succeeds. |
@@ -73,6 +73,8 @@ igneous tui --help
 --year YEAR
 --status STATUS
 --author AUTHOR
+--sort-by FIELD
+--descending
 --no-color
 --editor EXE
 --nvim-server ADDR
@@ -106,6 +108,19 @@ to require every supplied exact author name in the `authors` list; author
 arguments must be nonempty and have no surrounding whitespace. Quote values
 with spaces. These case-sensitive filters combine with each other and with
 label filters. Missing or malformed queried fields do not match.
+
+`list` and the `tui` document list accept `--sort-by FIELD` after the command.
+It takes one exact top-level YAML key; dots, case, and spaces are literal.
+Quote keys with spaces; use `--sort-by=FIELD` for keys beginning with `--`
+or `--sort-by=` for an empty key. Supply the sort once, optionally with
+`--descending`. By default, present values sort ascending: booleans (false
+first), numbers (integers and floats together), UTF-8 strings in byte order,
+sequences compared item by item, then mappings compared by sorted key/value
+pairs. Shorter matching prefixes sort first; nested null compares after
+other types. Descending reverses present-value order only. Missing keys, null
+fields and unavailable metadata sort last in either direction. Ties use
+ascending UTF-8 paths. Sorting applies after filtering and leaves the TUI
+graph and matrix order unchanged.
 
 `search` takes one nonempty Unicode query. Quote spaces and use `--` before
 a query beginning with `-`. Comparison uses Unicode lowercase without accent
@@ -188,6 +203,7 @@ when using a shell.
   ["igneous", "--workspace", "notes", "--json", "refresh"],
   ["igneous", "--workspace", "notes", "--json", "tags"],
   ["igneous", "--workspace", "notes", "--json", "list", "--tag-all", "systems"],
+  ["igneous", "--workspace", "notes", "--json", "list", "--sort-by", "year", "--descending"],
   ["igneous", "--workspace", "notes", "--json", "list", "--year", "2024", "--status", "unread", "--author", "Ada Lovelace", "--tag-all", "systems"],
   ["igneous", "--workspace", "notes", "--json", "search", "example", "--tag-all", "systems"],
   ["igneous", "--workspace", "notes", "--json", "grep", "# Example", "--tag-all", "systems"],
@@ -198,7 +214,7 @@ when using a shell.
 ]
 ```
 
-In a terminal, try `igneous --workspace notes tui --tag-all systems --no-color`.
+In a terminal, try `igneous --workspace notes tui --tag-all systems --sort-by year --descending --no-color`.
 To target a specific running Neovim, use `igneous tui --nvim-server /path/to/nvim.sock`
 and press `o` on the desired note.
 

@@ -29,6 +29,7 @@ RUST_TESTS = {
     "B06": ("watch",),
     "B07": ("cli",),
     "B08": ("labels",),
+    "B10": ("metadata_sort",),
     "C01": ("graph",),
     "C04": ("graph",),
     "C05": ("links",),
@@ -270,6 +271,12 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "workspace::", env=env)
             if feature == "B06":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "watch::", env=env)
+            if feature == "B10":
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--test", "cli", "metadata_sort_", env=env)
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--test", "cli", "skill_inventory_", env=env)
+                if os.name == "posix":
+                    check(sys.executable, "-I", ROOT / "tests/phase3/tui_terminal.py",
+                          directory / "target/debug/igneous", "--metadata-sort-only")
             if feature == "D07":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "follow_link", env=env)
             if feature == "D05":

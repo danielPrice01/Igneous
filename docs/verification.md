@@ -37,6 +37,12 @@ Enter to preview, and Esc to return. Resize to a few rows and restore the
 window. Check that q returns to a usable prompt, then relaunch and repeat
 with Ctrl-C. The automated Windows selector checks the CLI usage paths.
 
+Run `python scripts/verify.py rust B10` for metadata ordering in the core,
+CLI, skill help and examples, and Unix TUI. To exercise sorting in the Windows
+console, give the two notes distinct numeric `priority` fields and launch
+`igneous tui --sort-by priority --descending`. Check that the higher
+priority appears first and that Tab switches views without losing selection.
+
 Exit codes: **0** passed, **1** a check failed (including a missing tool), **2**
 command syntax error. Neovim runs with no init, plugins, swap or ShaDa and
 temporary XDG homes. The Rust executable and Neovim scratch data live outside

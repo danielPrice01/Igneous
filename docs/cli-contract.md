@@ -13,7 +13,7 @@ igneous --help
 igneous COMMAND --help
 igneous [--workspace DIR] [--json] doctor
 igneous [--workspace DIR] [--json] refresh
-igneous [--workspace DIR] [--json] list [FILTER ...]
+igneous [--workspace DIR] [--json] list [FILTER ...] [--sort-by FIELD [--descending]]
 igneous [--workspace DIR] [--json] graph [FILTER ...]
 igneous [--workspace DIR] [--json] tags
 igneous [--workspace DIR] [--json] inspect PATH
@@ -21,7 +21,7 @@ igneous [--workspace DIR] [--json] related PATH
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous [--workspace DIR] [--json] search QUERY [FILTER ...]
 igneous [--workspace DIR] [--json] grep TEXT [FILTER ...]
-igneous [--workspace DIR] tui [FILTER ...] [--no-color] [--editor EXE] [--nvim-server ADDR]
+igneous [--workspace DIR] tui [FILTER ...] [--sort-by FIELD [--descending]] [--no-color] [--editor EXE] [--nvim-server ADDR]
 ```
 
 Help/version are plain text and require no workspace. No arguments prints
@@ -36,7 +36,7 @@ and cannot escape. Use `--` before a note path starting with a hyphen.
 | --- | --- |
 | `doctor` | `checks`: array of `{name,ok,message}` for relevant local capabilities |
 | `refresh` | `documents`: integer count after a fresh complete scan; no persistent effect on editor sessions |
-| `list` | `documents`: array of `{path,title,tags}` ordered by relative path |
+| `list` | `documents`: array of `{path,title,tags}` ordered by relative path by default |
 | `search` | `documents`: same rows as `list`, ordered by fuzzy title/path relevance |
 | `grep` | `matches`: one `{path,line,text}` row per matching line, ordered by bytewise path then one-based line |
 | `graph` | `nodes`: array of relative paths; `edges`: array of unique directed `{from,to}` pairs between retained nodes |
@@ -65,6 +65,25 @@ whitespace and matches an exact name in the `authors` list. Every supplied
 author must appear. Comparison is case-sensitive. All requested metadata
 conditions combine with the label filters and the command's search query.
 A missing or malformed field does not match a condition on that field.
+
+`list` and `tui` accept `--sort-by FIELD` to order the filtered document
+list by an exact, case-sensitive top-level YAML key. Dots are literal and
+whitespace is significant; quote a key with spaces. Use `--sort-by=FIELD`
+for keys starting with `--` or `--sort-by=` for an empty key. The option
+may appear once. Ascending is the default; `--descending` requires
+`--sort-by` and reverses present-value order only.
+
+Ascending values compare by type: booleans (false before true), numbers
+(integers and floats compared numerically), strings (UTF-8 byte order),
+sequences (item by item), then mappings (entry by entry in UTF-8 byte key
+order, comparing the key before the value). Nested values use the same order,
+with nested null last. If the shorter sequence or mapping is a matching
+prefix of the longer one, the shorter sorts first. Missing keys, explicit
+null sort fields and unavailable metadata sort last in either direction.
+Tied rows always use ascending UTF-8 relative paths. The TUI graph and
+matrix retain their own ordering. For example, `igneous --json list --sort-by
+year --descending` lists notes from newest year to oldest before notes with
+missing or null years, when `year` is numeric.
 
 `search QUERY` matches titles and workspace-relative paths, including
 extensions. Pass a query containing spaces as one argument and use `--`

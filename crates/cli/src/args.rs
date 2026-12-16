@@ -1,6 +1,8 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
+use igneous_core::metadata_sort::{Direction, MetadataSort};
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Doctor,
@@ -32,8 +34,8 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
     (
         Command::List,
         "list",
-        " [FILTER ...]",
-        "List documents in path order",
+        " [FILTER ...] [--sort-by FIELD [--descending]]",
+        "List documents (default: path order)",
     ),
     (
         Command::Search,
@@ -75,7 +77,7 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
     (
         Command::Tui,
         "tui",
-        " [FILTER ...] [--no-color] [--editor EXE] [--nvim-server ADDR]",
+        " [FILTER ...] [--sort-by FIELD [--descending]] [--no-color] [--editor EXE] [--nvim-server ADDR]",
         "Browse notes and their graph in a terminal",
     ),
 ];
@@ -83,6 +85,7 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
 const GLOBAL: &str = "Global options (before COMMAND):\n  --workspace DIR  Select an existing root (overrides the configured root)\n  --json           Emit one JSON v1 response (default: human output)\n\nWithout --workspace, use IGNEOUS_CONFIG's workspace, the nearest vault, or the current directory.\n";
 const FILTERS: &str = "Filters (repeatable, default: none):\n  --tag-all TAG    Require every supplied label\n  --tag-any TAG    Require at least one supplied label\n  --exclude-tag TAG  Reject documents with any supplied label\n";
 const METADATA_FILTERS: &str = "\nMetadata filters (combined with label filters):\n  --year YEAR    Match the exact integer publication year\n  --status STATUS  Match the exact reading status\n  --author AUTHOR  Require an exact author name (repeatable; require all)\n";
+const METADATA_SORT: &str = "\nDocument list order (default: ascending path):\n  --sort-by FIELD  Sort by an exact top-level YAML key (default direction: ascending); use --sort-by=FIELD for keys beginning with --\n  --descending  Reverse value order; requires --sort-by\nMissing and null values sort last in either direction. Ties use ascending path.\n";
 
 pub enum Action {
     Help(Option<Command>),
@@ -104,9 +107,24 @@ pub struct Options {
     pub year: Option<i64>,
     pub status: Option<String>,
     pub authors: Vec<String>,
+    sort_by: Option<String>,
+    descending: bool,
     pub no_color: bool,
     pub editor: Option<OsString>,
     pub nvim_server: Option<OsString>,
+}
+
+impl Options {
+    pub fn metadata_sort(&self) -> Option<MetadataSort<'_>> {
+        Some(MetadataSort {
+            key: self.sort_by.as_deref()?,
+            direction: if self.descending {
+                Direction::Descending
+            } else {
+                Direction::Ascending
+            },
+        })
+    }
 }
 
 pub fn help(command: Option<Command>) -> String {
@@ -146,6 +164,9 @@ pub fn help(command: Option<Command>) -> String {
             }
             if supports_metadata_filters(command) {
                 text.push_str(METADATA_FILTERS);
+            }
+            if supports_metadata_sort(command) {
+                text.push_str(METADATA_SORT);
             }
             if command == Command::Tui {
                 text.push_str(
@@ -303,6 +324,33 @@ pub fn parse(
                         }
                         continue;
                     }
+                    Some(flag) if flag == "--sort-by" || flag.starts_with("--sort-by=") => {
+                        if !supports_metadata_sort(command) {
+                            return Err("--sort-by is only supported by list and tui".into());
+                        }
+                        if options.sort_by.is_some() {
+                            return Err("--sort-by may only be supplied once".into());
+                        }
+                        options.sort_by = Some(match flag.strip_prefix("--sort-by=") {
+                            Some(key) => key.to_owned(),
+                            None => arguments
+                                .next()
+                                .and_then(|value| value.into_string().ok())
+                                .filter(|value| !value.starts_with("--"))
+                                .ok_or("--sort-by requires a Unicode FIELD")?,
+                        });
+                        continue;
+                    }
+                    Some("--descending") => {
+                        if !supports_metadata_sort(command) {
+                            return Err("--descending is only supported by list and tui".into());
+                        }
+                        if options.descending {
+                            return Err("--descending may only be supplied once".into());
+                        }
+                        options.descending = true;
+                        continue;
+                    }
                     Some("--no-color") if command == Command::Tui && !options.no_color => {
                         options.no_color = true;
                         continue;
@@ -367,6 +415,9 @@ pub fn parse(
     if arguments.next().is_some() {
         return Err("unexpected argument; use COMMAND --help".into());
     }
+    if options.descending && options.sort_by.is_none() {
+        return Err("--descending requires --sort-by FIELD".into());
+    }
     Ok(Action::Workspace {
         root,
         command,
@@ -376,6 +427,10 @@ pub fn parse(
 
 fn supports_metadata_filters(command: Command) -> bool {
     matches!(command, Command::List | Command::Search | Command::Grep)
+}
+
+fn supports_metadata_sort(command: Command) -> bool {
+    matches!(command, Command::List | Command::Tui)
 }
 
 fn note_id(path: &Path) -> Result<String, String> {

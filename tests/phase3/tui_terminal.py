@@ -151,6 +151,20 @@ def launch(binary, workspace, *filters, config=None, explicit=None):
         os.close(slave)
 
 
+def check_metadata_sort(binary, workspace):
+    for name, rank in [("a.md", "1"), ("b.md", "null"), ("c.md", "2"), ("d.md", "2")]:
+        (workspace / name).write_text(f"---\npriority: {rank}\ntags: [paper]\n---\n", encoding="utf-8")
+    (workspace / "ignored.md").write_text("---\npriority: 9\n---\n", encoding="utf-8")
+    with launch(binary, workspace, "--tag-all", "paper", "--sort-by", "priority", "--descending") as terminal:
+        terminal.expect("sorted document list uses path ties and missing last", b"Documents (4)",
+                        pattern=rb"> c\.md.*d\.md.*a\.md.*b\.md")
+        terminal.expect("graph keeps path order and selection", b"Graph (4 notes, 0 links)",
+                        after=terminal.send(b"\t"), pattern=rb"a\.md.*b\.md.*> c\.md.*d\.md")
+        terminal.expect("return to sorted list keeps selection", b"Documents (4)",
+                        after=terminal.send(b"\t"), pattern=rb"> c\.md.*d\.md.*a\.md.*b\.md")
+        terminal.expect_clean_exit(b"q")
+
+
 def check_browsing(binary, workspace):
     with launch(binary, workspace) as terminal:
         terminal.expect("initial document list", b"Documents", SOURCE, TARGET)
@@ -362,6 +376,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="absolute path to the igneous binary")
     parser.add_argument("--backend", type=Path, help="also compare the real Neovim graph in both arrow modes")
+    parser.add_argument("--metadata-sort-only", action="store_true", help="only test document list sorting")
     args = parser.parse_args()
     if os.name != "posix":
         parser.exit(0, "TUI PTY smoke test requires Unix; skipping.\n")
@@ -373,6 +388,14 @@ def main():
         args.backend.is_absolute() and args.backend.is_file() and os.access(args.backend, os.X_OK)
     ):
         parser.error("--backend must be an absolute path to an existing executable")
+
+    with tempfile.TemporaryDirectory(prefix="igneous-tui-sort-") as directory:
+        sort_workspace = Path(directory)
+        (sort_workspace / ".igneous").mkdir()
+        check_metadata_sort(args.binary, sort_workspace)
+    if args.metadata_sort_only:
+        print("TUI metadata sorting test passed")
+        return
 
     with tempfile.TemporaryDirectory(prefix="igneous-tui-") as directory:
         workspace = Path(directory)

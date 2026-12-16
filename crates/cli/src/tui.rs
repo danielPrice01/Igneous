@@ -11,6 +11,7 @@ use crossterm::terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlt
 use crossterm::{execute, queue};
 use igneous_core::graph::{Edge, Graph};
 use igneous_core::index::{Document, Index};
+use igneous_core::metadata_sort::MetadataSort;
 use igneous_core::workspace::Workspace;
 
 use crate::{graph_matrix::Matrix, handoff};
@@ -81,16 +82,25 @@ struct Browser {
 struct View<'a> {
     graph: Graph<'a>,
     title: String,
+    sort: Option<MetadataSort<'a>>,
+    sorted: Option<Vec<&'a Document>>,
     grouped: Vec<&'a Document>,
     labels: Vec<(Option<&'a str>, usize)>,
 }
 
 impl<'a> View<'a> {
-    fn new(graph: Graph<'a>, title: impl Into<String>) -> Self {
+    fn new(graph: Graph<'a>, title: impl Into<String>, sort: Option<MetadataSort<'a>>) -> Self {
         let groups = graph.groups();
+        let sorted = sort.map(|sort| {
+            let mut notes = graph.nodes.clone();
+            sort.sort(&mut notes);
+            notes
+        });
         Self {
             graph,
             title: title.into(),
+            sort,
+            sorted,
             labels: groups
                 .iter()
                 .map(|(&label, notes)| (label, notes.len()))
@@ -112,14 +122,24 @@ impl<'a> View<'a> {
             return self
                 .graph
                 .one_hop(&note.path)
-                .map(|graph| Some(Self::new(graph, format!("Local graph: {}", note.path))))
+                .map(|graph| {
+                    Some(Self::new(
+                        graph,
+                        format!("Local graph: {}", note.path),
+                        self.sort,
+                    ))
+                })
                 .ok_or("Center is not in the graph");
         }
         let label = note.primary_label().ok_or("Selected note has no labels")?;
         let filtered = self
             .graph
             .subset(|document| document.tags.iter().any(|tag| tag == label));
-        Ok(Some(Self::new(filtered, format!("Graph tag: {label}"))))
+        Ok(Some(Self::new(
+            filtered,
+            format!("Graph tag: {label}"),
+            self.sort,
+        )))
     }
 }
 
@@ -152,6 +172,7 @@ impl Preview {
 pub fn run(
     workspace: &Workspace,
     graph: Graph<'_>,
+    sort: Option<MetadataSort<'_>>,
     no_color: bool,
     editor: &OsStr,
     server: Option<&OsStr>,
@@ -165,7 +186,7 @@ pub fn run(
     ])?;
     let mut screen = Screen::enter()?;
     let mut browser = Browser::default();
-    let base = View::new(graph, "Graph");
+    let base = View::new(graph, "Graph", sort);
     let mut scope = None;
     loop {
         let view = scope.as_ref().unwrap_or(&base);
@@ -318,10 +339,10 @@ impl Browser {
     }
 
     fn displayed_nodes<'a, 'b>(&self, view: &'a View<'b>) -> &'a [&'b Document] {
-        if self.graph && self.grouped {
-            &view.grouped
-        } else {
-            &view.graph.nodes
+        match (self.graph, self.grouped) {
+            (true, true) => &view.grouped,
+            (true, false) => &view.graph.nodes,
+            (false, _) => view.sorted.as_deref().unwrap_or(&view.graph.nodes),
         }
     }
 

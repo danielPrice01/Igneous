@@ -461,6 +461,90 @@ fn related_ranks_notes_and_explains_distinct_evidence() {
 }
 
 #[test]
+fn metadata_sort_list_preserves_defaults_filters_and_exact_keys() {
+    let fixture = Fixture::new();
+    for (path, source) in [
+        ("a.md", "# No frontmatter"),
+        ("b.md", "---\n'Lab.Résultat': null\n---\n"),
+        (
+            "c.md",
+            "---\n'Lab.Résultat': 2\ntags: [paper]\nstatus: read\n---\n",
+        ),
+        (
+            "d.md",
+            "---\n'Lab.Résultat': 1\ntags: [paper]\nstatus: read\n---\n",
+        ),
+        (
+            "e.md",
+            "---\nLab: {Résultat: 0}\ntags: [paper]\nstatus: read\n---\n",
+        ),
+        ("f.md", "---\n'lab.résultat': 0\n---\n"),
+        (
+            "g.md",
+            "---\n'Lab.Résultat': 3\ntags: [paper]\nstatus: draft\n---\n",
+        ),
+        ("h.md", "---\n'--key': yes\n'': true\n' key ': true\n---\n"),
+    ] {
+        fs::write(fixture.0.join(path), source).unwrap();
+    }
+    for (args, expected) in [
+        (vec![], "abcdefgh"),
+        (vec!["--sort-by", "Lab.Résultat"], "dcgabefh"),
+        (
+            vec![
+                "--sort-by",
+                "Lab.Résultat",
+                "--descending",
+                "--tag-all",
+                "paper",
+                "--status",
+                "read",
+            ],
+            "cde",
+        ),
+        (vec!["--sort-by=--key"], "habcdefg"),
+        (vec!["--sort-by="], "habcdefg"),
+        (vec!["--sort-by", " key "], "habcdefg"),
+        (vec!["--sort-by", "Unknown", "--descending"], "abcdefgh"),
+    ] {
+        let mut command = vec!["list"];
+        command.extend(args);
+        let data = fixture.machine(0, &command);
+        let order: String = data["documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["path"].as_str().unwrap().chars().next().unwrap())
+            .collect();
+        assert_eq!(order, expected, "{command:?}");
+    }
+    assert_eq!(
+        fixture.cli(&["list", "--sort-by", "Lab.Résultat"]).stdout,
+        b"d.md  d\nc.md  c\ng.md  g\na.md  a\nb.md  b\ne.md  e\nf.md  f\nh.md  h\n"
+    );
+}
+
+#[test]
+fn metadata_sort_rejects_invalid_options_and_keeps_tui_terminal_requirement() {
+    let fixture = Fixture::new();
+    for args in [
+        vec!["list", "--descending"],
+        vec!["list", "--sort-by"],
+        vec!["list", "--sort-by", "--descending"],
+        vec!["list", "--sort-by", "year", "--sort-by=title"],
+        vec!["list", "--sort-by", "year", "--descending", "--descending"],
+        vec!["graph", "--sort-by", "year"],
+        vec!["grep", "paper", "--sort-by", "year"],
+        vec!["search", "paper", "--sort-by", "year"],
+    ] {
+        assert_eq!(fixture.machine(2, &args)["code"], "usage");
+    }
+    let output = fixture.cli(&["tui", "--sort-by", "year", "--descending"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires a terminal"));
+}
+
+#[test]
 fn tui_requires_a_terminal_and_rejects_machine_mode() {
     let fixture = Fixture::new();
     let output = fixture.cli(&[
