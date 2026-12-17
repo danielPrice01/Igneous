@@ -43,6 +43,12 @@ the configured workspace fixture. The configured workspace, workspace
 switching and optional Telescope fixtures now compare canonical paths
 while still checking the exact expected root or note.
 
+The verified candidate, `7f14a4ff97ae3bad213521ee755b601822a5ba3d`, passed
+[all six hosted jobs](https://github.com/danielPrice01/Igneous/actions/runs/50107427380):
+minimum and current toolchains on Ubuntu 24.04, macOS 15 and Windows Server
+2025, including the pinned owner-plugin check on macOS current. The
+Phase 4 continuation branch is `phase-4-search`.
+
 ## Independent Phase 4 skill verification
 
 The independent Phase 4 skill reviewer compared the integrated executable's

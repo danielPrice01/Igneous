@@ -89,6 +89,6 @@ For each accepted slice append ID, changed paths, candidate revision, baseline/r
 | 1 | [All six hosted jobs and the pinned owner gate passed](phase-1.md#owner-stack-follow-up) | Verified by Independent Phase 1 reviewer: [review](phase-1.md#owner-stack-follow-up) | Closed |
 | 2 | Pending workspace, protocol and initial executable fixtures | Pending CLI inventory drift test and examples | Open |
 | 3 | Pending graph, TUI and handoff checks; terminal/tmux capabilities unverified | Pending interactive syntax and examples | Open |
-| 4 | [Integrated local checks passed; hosted verification pending](phase-4.md#integrated-checks) | Verified by Independent Phase 4 skill reviewer: [review](phase-4.md#independent-phase-4-skill-verification) | Open |
+| 4 | [Integrated local checks and all six hosted jobs passed](phase-4.md#integrated-checks) | Verified by Independent Phase 4 skill reviewer: [review](phase-4.md#independent-phase-4-skill-verification) | Closed |
 | 5 | Pending paper workflow and advanced rendering | Pending integrated research examples/schema review | Open |
 | 6 | Pending approved backlog and verified distribution matrix | Pending final supported command and workflow review | Open |
