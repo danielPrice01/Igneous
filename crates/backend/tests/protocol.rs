@@ -185,12 +185,12 @@ fn picker_reuses_search_labels_and_link_evidence() {
         .contains(&json!("workspace/pick")));
     fs::write(
         backend.root.join("a.md"),
-        "---\ntitle: Wind\ntags: [systems/io]\n---\nneedle\n[b](b.md)",
+        "---\ntitle: Wind\nyear: 2020\n\"\": 2\n\" \": 1\ntags: [systems/io]\n---\nneedle\n[b](b.md)",
     )
     .unwrap();
     fs::write(
         backend.root.join("b.md"),
-        "---\ntags: [systems, systems/io]\n---\n[a](a.md)",
+        "---\nyear: 2024\n\"\": 1\n\" \": 2\ntags: [systems, systems/io]\n---\n[a](a.md)",
     )
     .unwrap();
     let call = |backend: &mut Backend, id, params| backend.call(id, "workspace/pick", params);
@@ -200,7 +200,7 @@ fn picker_reuses_search_labels_and_link_evidence() {
     );
     assert_eq!(
         call(&mut backend, 3, json!({"kind":"grep","query":"needle"}))["result"]["items"],
-        json!([{"path":"a.md","line":5,"text":"needle"}])
+        json!([{"path":"a.md","line":8,"text":"needle"}])
     );
     assert_eq!(
         call(&mut backend, 4, json!({"kind":"labels"}))["result"]["items"],
@@ -240,6 +240,28 @@ fn picker_reuses_search_labels_and_link_evidence() {
     let result = call(&mut backend, 11, json!({"kind":"grep","query":"broad"}));
     assert_eq!(result["result"]["items"].as_array().unwrap().len(), 128);
     assert_eq!(result["result"]["truncated"], true);
+    let result = call(
+        &mut backend,
+        12,
+        json!({
+            "kind":"documents", "tag":"systems/io",
+            "sort":{"key":"year","descending":true}
+        }),
+    );
+    assert_eq!(
+        result["result"]["items"],
+        json!([
+            {"path":"b.md","title":"b"},{"path":"a.md","title":"Wind"}
+        ])
+    );
+    for (id, key, first) in [(13, "", "b.md"), (14, " ", "a.md")] {
+        let response = call(
+            &mut backend,
+            id,
+            json!({"kind":"documents","sort":{"key":key}}),
+        );
+        assert_eq!(response["result"]["items"][0]["path"], first);
+    }
 }
 
 #[test]

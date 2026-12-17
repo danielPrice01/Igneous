@@ -167,6 +167,10 @@ COMMANDS                                                    *igneous-commands*
                           require("telescope").load_extension("igneous")
                         Then use `:Telescope igneous documents` (or another KIND).
                         The Lua exports accept `query` for documents and grep.
+                        Set `picker_sort = { key = "year", descending = true }`
+                        in setup to order document results by an exact
+                        top-level metadata key. The Telescope Lua exports
+                        `documents` and `labels` can override it via `sort`.
 
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.

@@ -122,12 +122,13 @@ the menu and `destination` is its percent-escaped fragment, without `#`.
 A missing match returns an empty list. Unreadable targets return `-32003`.
 This request does not change the live workspace snapshot.
 
-`workspace/pick` accepts a `kind`: `documents` (optional `query` and
-exact `tag`), `grep` (nonempty literal `query`), `labels` (no other
+`workspace/pick` accepts a `kind`: `documents` (optional `query`,
+exact `tag`, and `sort: {key, descending?}`), `grep` (nonempty literal `query`), `labels` (no other
 arguments), `backlinks` or `related` (exact indexed `source`). Strings
 are limited to 4,096 UTF-8 bytes. Work runs on the bounded backend worker
 queue against the selected workspace without mutating its live snapshot.
-The result is `{items,truncated}` in shared core order, with at most 128
+Document sorting uses the exact top-level key and defaults to ascending
+when requested. The result is `{items,truncated}` in shared core order, with at most 128
 rows. Document rows are `{path,title}`, grep rows `{path,line,text}`,
 label rows `{tag}`, backlink rows `{path}`, and related rows
 `{path,score,shared_tags,incoming,outgoing}`. Unknown sources return

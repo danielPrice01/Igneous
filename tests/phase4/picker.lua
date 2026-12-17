@@ -17,10 +17,10 @@ local function telescope()
 end
 local pickers = order == "owner-first" and telescope() or nil
 vim.fn.writefile(
-  { "---", "title: Wind", "tags: [systems/io]", "---", "needle", "[target](target%20%25.md)" },
+  { "---", "title: Wind", "year: 2020", "tags: [systems/io]", "---", "needle", "[target](target%20%25.md)" },
   "source.md"
 )
-vim.fn.writefile({ "---", "tags: [systems]", "---", "[source](source.md)" }, "target %.md")
+vim.fn.writefile({ "---", "year: 2024", "tags: [systems]", "---", "[source](source.md)" }, "target %.md")
 vim.cmd.edit("source.md")
 igneous.setup({ backend = executable })
 if order == "igneous-first" then
@@ -48,7 +48,7 @@ local function expect_open(command, basename, row)
   vim.cmd.close()
 end
 expect_open("IgneousPick documents target", "target %.md")
-expect_open("IgneousPick grep needle", "source.md", 5)
+expect_open("IgneousPick grep needle", "source.md", 6)
 expect_open("IgneousPick labels", "target %.md")
 expect_open("IgneousPick backlinks", "target %.md")
 expect_open("IgneousPick related", "target %.md")
@@ -80,7 +80,7 @@ if pickers then
       "Telescope selected the wrong note: " .. case[1]
     )
     if case[1] == "grep" then
-      assert(api.nvim_win_get_cursor(0)[1] == 5)
+      assert(api.nvim_win_get_cursor(0)[1] == 6)
     end
     vim.cmd.close()
   end
@@ -102,6 +102,30 @@ if pickers then
   )
   vim.cmd.close()
   assert(#seen == 6, "Telescope used the native selector")
+end
+igneous.setup({ backend = executable, picker_sort = { key = "year", descending = true } })
+expect_open("IgneousPick documents", "target %.md")
+assert(seen[7].items[2].path == "source.md", "metadata sort order diverged in the native picker")
+if pickers then
+  local state = require("telescope.actions.state")
+  pickers.documents({ initial_mode = "normal", previewer = false, default_text = "md" })
+  assert(
+    vim.wait(5000, function()
+      local entry = vim.bo.filetype == "TelescopePrompt" and state.get_selected_entry()
+      return entry and entry.value.path == "target %.md"
+    end),
+    "Telescope reordered filtered metadata results"
+  )
+  require("telescope.actions").close(api.nvim_get_current_buf())
+  pickers.documents({ initial_mode = "normal", previewer = false, sort = { key = "year" } })
+  assert(
+    vim.wait(5000, function()
+      local entry = vim.bo.filetype == "TelescopePrompt" and state.get_selected_entry()
+      return entry and entry.value.path == "source.md"
+    end),
+    "Telescope could not override the default metadata sort"
+  )
+  require("telescope.actions").close(api.nvim_get_current_buf())
 end
 local selected
 rawset(vim.ui, "select", function(items, _, done)

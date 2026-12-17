@@ -27,6 +27,15 @@ local function record_error(err)
   last_error = tostring(err)
 end
 
+local function valid_picker_sort(sort)
+  return type(sort) == "table"
+    and type(sort.key) == "string"
+    and #sort.key <= 4096
+    and not sort.key:find("\0", 1, true)
+    and (sort.descending == nil or type(sort.descending) == "boolean")
+    and vim.tbl_count(sort) == (sort.descending == nil and 1 or 2)
+end
+
 local function validate(opts)
   if opts ~= nil and type(opts) ~= "table" then
     error("igneous.setup: expected an options table", 3)
@@ -60,6 +69,9 @@ local function validate(opts)
   end
   if type(options.graph_open_on_enter) ~= "boolean" then
     error("igneous.setup: graph_open_on_enter must be a boolean", 3)
+  end
+  if options.picker_sort ~= nil and not valid_picker_sort(options.picker_sort) then
+    error("igneous.setup: picker_sort needs a key string and optional descending boolean", 3)
   end
   return options
 end
@@ -318,6 +330,12 @@ function M.pick(kind, query, present, sort)
     report_backend_error("workspace pickers are disabled")
     return
   end
+  if sort == nil then
+    sort = options.picker_sort
+  elseif not valid_picker_sort(sort) then
+    report_backend_error("picker sort needs a key string and optional descending boolean")
+    return
+  end
   present = present or vim.ui.select
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
   local name = api.nvim_buf_get_name(buf)
@@ -349,30 +367,34 @@ function M.pick(kind, query, present, sort)
       end
       local prompt = picker.titles[params.kind] .. (result.truncated and " (first 128)" or "")
       local chosen = false
-      present(items, { prompt = prompt, format_item = picker.format }, function(item, _, layout)
-        if chosen or not current() or not item or not vim.tbl_contains(items, item) then
-          return
-        end
-        chosen = true
-        if item.tag then
-          request(workspace, { kind = "documents", tag = item.tag, sort = sort })
-          return
-        end
-        with_workspace_note(workspace, item.path, current, function(filename)
-          if split_note(filename, layout) and item.line and config == options then
-            local opened = api.nvim_get_current_buf()
-            if
-              vim.fs.normalize(api.nvim_buf_get_name(opened), { expand_env = false }) == filename
-              and item.line <= api.nvim_buf_line_count(opened)
-              and api.nvim_buf_get_lines(opened, item.line - 1, item.line, true)[1] == item.text
-            then
-              api.nvim_win_set_cursor(0, { item.line, 0 })
-            else
-              report_backend_error("the matching line changed after search")
-            end
+      present(
+        items,
+        { prompt = prompt, format_item = picker.format, metadata_order = params.sort ~= nil },
+        function(item, _, layout)
+          if chosen or not current() or not item or not vim.tbl_contains(items, item) then
+            return
           end
-        end)
-      end)
+          chosen = true
+          if item.tag then
+            request(workspace, { kind = "documents", tag = item.tag, sort = sort })
+            return
+          end
+          with_workspace_note(workspace, item.path, current, function(filename)
+            if split_note(filename, layout) and item.line and config == options then
+              local opened = api.nvim_get_current_buf()
+              if
+                vim.fs.normalize(api.nvim_buf_get_name(opened), { expand_env = false }) == filename
+                and item.line <= api.nvim_buf_line_count(opened)
+                and api.nvim_buf_get_lines(opened, item.line - 1, item.line, true)[1] == item.text
+              then
+                api.nvim_win_set_cursor(0, { item.line, 0 })
+              else
+                report_backend_error("the matching line changed after search")
+              end
+            end
+          end)
+        end
+      )
     end)
   end
   local function run(text)
@@ -396,7 +418,7 @@ function M.pick(kind, query, present, sort)
             report_backend_error(err or "could not open the selected workspace")
             return
           end
-          request(workspace, { kind = kind, query = text, sort = sort })
+          request(workspace, { kind = kind, query = text, sort = kind == "documents" and sort or nil })
         end, canonical)
       end)
     end
@@ -673,6 +695,7 @@ end
 ---@field cli? string|false
 ---@field graph_colors? boolean
 ---@field graph_open_on_enter? boolean
+---@field picker_sort? { key: string, descending: boolean? }
 
 --- Apply editor configuration, using defaults for omitted options.
 ---@param opts? IgneousOptions

@@ -3,11 +3,31 @@ local actions = require("telescope.actions")
 local state = require("telescope.actions.state")
 local finders = require("telescope.finders")
 local pickers = require("telescope.pickers")
+local sorters = require("telescope.sorters")
 local conf = require("telescope.config").values
 
 local function open(kind, opts)
   opts = opts or {}
   require("igneous").pick(kind, opts.query, function(items, spec, choose)
+    local ranks = {}
+    local sorter
+    if spec.metadata_order then
+      for rank, item in ipairs(items) do
+        ranks[item] = rank
+      end
+      local fuzzy = sorters.get_generic_fuzzy_sorter(opts)
+      sorter = sorters.Sorter:new({
+        scoring_function = function(_, prompt, line, entry)
+          if fuzzy:scoring_function(prompt, line, entry) == -1 then
+            return -1
+          end
+          return ranks[entry.value]
+        end,
+        highlighter = fuzzy.highlighter,
+      })
+    else
+      sorter = conf.generic_sorter(opts)
+    end
     pickers
       .new(opts, {
         prompt_title = spec.prompt,
@@ -18,7 +38,7 @@ local function open(kind, opts)
             return { value = item, display = label, ordinal = label }
           end,
         }),
-        sorter = conf.generic_sorter(opts),
+        sorter = sorter,
         attach_mappings = function(prompt_buf)
           local function select(layout)
             return function()
