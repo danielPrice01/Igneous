@@ -4,6 +4,7 @@ use cap_std::fs::{Dir, Metadata, OpenOptions};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Component, Path};
+use unicode_normalization::UnicodeNormalization;
 
 pub(super) fn valid_name(name: &str) -> bool {
     name.as_bytes()
@@ -105,7 +106,11 @@ fn invalid_path() -> io::Error {
 fn names_match(left: &OsStr, right: &OsStr) -> bool {
     left == right
         || match (left.to_str(), right.to_str()) {
-            (Some(left), Some(right)) => left.to_uppercase() == right.to_uppercase(),
+            (Some(left), Some(right)) => left
+                .nfd()
+                .flat_map(char::to_uppercase)
+                .nfd()
+                .eq(right.nfd().flat_map(char::to_uppercase).nfd()),
             _ => false,
         }
 }

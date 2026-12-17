@@ -15,7 +15,7 @@ local function open(kind, opts)
       for rank, item in ipairs(items) do
         ranks[item] = rank
       end
-      local fuzzy = sorters.get_generic_fuzzy_sorter(opts)
+      local fuzzy = sorters.get_fzy_sorter(opts)
       sorter = sorters.Sorter:new({
         scoring_function = function(_, prompt, line, entry)
           if fuzzy:scoring_function(prompt, line, entry) == -1 then

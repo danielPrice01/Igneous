@@ -171,28 +171,22 @@ fn templates_refuse_excluded_directory_and_file_aliases() {
     fs::create_dir_all(notes.join("Café")).unwrap();
     fs::write(
         fixture.0.join("templates.yaml"),
-        "workspace: notes\nexclude: [drafts, team/private, Café, blocked.md]\ntemplates: {meeting: body}\n",
+        "workspace: notes\nexclude: [drafts, team/private, Café, blocked.md, Café.md]\ntemplates: {meeting: body}\n",
     )
     .unwrap();
-    for path in ["DRAFTS/note.md", "Team/private/note.md", "BLOCKED.MD"] {
+    for path in [
+        "DRAFTS/note.md",
+        "Team/private/note.md",
+        "BLOCKED.MD",
+        "Cafe\u{301}.md",
+        "Cafe\u{301}/note.md",
+    ] {
         let output = fixture
             .configured_cli(&["--json", "new", "meeting", path])
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2), "{path}: {output:?}");
         assert!(!notes.join(path).exists());
-    }
-
-    // Exercise filesystem identity independently of case comparison on
-    // volumes where composed and decomposed names alias one another.
-    let alias = "Cafe\u{301}/note.md";
-    if notes.join("Cafe\u{301}").is_dir() {
-        let output = fixture
-            .configured_cli(&["new", "meeting", alias])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{alias}: {output:?}");
-        assert!(!notes.join(alias).exists());
     }
 
     let result = fixture

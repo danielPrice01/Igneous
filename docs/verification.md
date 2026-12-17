@@ -85,7 +85,9 @@ testing. The stock headless suite alone does not establish these results.
 The Rust workspace pins `cap-std` and `cap-fs-ext` 4.0.3 for directory-handle
 operations, `yaml-rust2` 0.13.2 for bounded event-based decoding,
 `pulldown-cmark` 0.13.6 for links and headings, and `serde_json` 1.0.157 for
-the CLI and backend wire format. The
+the CLI and backend wire format. Template creation uses
+`unicode-normalization` 0.1.25 to reject canonically equivalent exclusion
+aliases before opening a new file. The
 macOS traversal uses the already-locked `rustix` and `libc` versions for
 opening search-only directory handles. The executable probe continues to
 verify portable success and usage exit codes.

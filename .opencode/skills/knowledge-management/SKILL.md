@@ -208,8 +208,9 @@ copied as UTF-8, with no placeholders, shell evaluation or content validation.
 Use `|` for a block with a trailing newline or `|-` to omit it. There is no
 default template; an unknown name or invalid destination is a usage error.
 Use a relative `/`-separated `.md` path with existing directories, outside
-the reserved `.git` and `.igneous` paths and configured exclusions. Avoid
-case variants and directory aliases of excluded paths. Do not use symlinks,
+the reserved `.git` and `.igneous` paths and configured exclusions. `new`
+also rejects case variants, canonically equivalent Unicode spellings,
+and existing directory aliases of excluded paths. Do not use symlinks,
 `.` or `..` components, or Windows-reserved filenames. Use `--` between
 `TEMPLATE` and `PATH` if `PATH` starts with `-`. The new file is visible
 while being written. If creation fails or is interrupted, inspect any new
@@ -269,14 +270,14 @@ Buffers above 2,000 lines or 64 KiB of buffer text stay in source view.
 | `:IgneousFollowLink` | Follow the local Markdown or supported wiki link under the cursor, including its heading, in the current window. Requires a compatible backend and a saved UTF-8 note with LF or CRLF in the default workspace. Use `:IgneousRefresh` first if another workspace is being watched. Ambiguous links, stale or modified position buffers, and texts exceeding the backend reply limit are rejected. Installs no mapping. |
 | `:IgneousCompleteLink` | In Insert mode, suggest local note destinations after `[[` or `[text](` using the native completion menu. Type `#` after a path to complete heading IDs from its saved note, or use `[[#` or `[text](#` for the current note's saved headings. Requires a compatible backend, the Markdown parsers, and an existing source note in a buffer of at most 2,000 lines and 64 KiB; unsaved buffer edits are allowed. Skips code examples and inserts only the destination or fragment. Bind it with `vim.keymap.set("i", "<F8>", "<Cmd>IgneousCompleteLink<CR>")`; existing completion settings and mappings remain in place. |
 | `:IgneousPick KIND [QUERY]` | Use the native selector for `documents`, `grep`, `labels`, `backlinks`, or `related`. Only documents (fuzzy title/path) and grep (literal text, prompted when omitted) accept a query. Labels select exact tags; backlinks and related use the current workspace note. Results open in a split. With Telescope installed, load `require("telescope").load_extension("igneous")` and use `:Telescope igneous documents` or the equivalent picker name. |
+| `:IgneousTags JSON_ARRAY` | Replace the current note's tags with a JSON array of exact strings, e.g. `:IgneousTags ["systems/io", "to read"]`. `[]` clears tags. The change is one undo step in the buffer and requires `:write` to save. Start from a saved, unchanged regular UTF-8 note with LF or CRLF (up to 8 MiB). Malformed metadata and replacements that would discard comments are refused. If the file changes on disk before saving, reload and apply the edit again. |
+| `:checkhealth igneous` | Check the Neovim version requirement, whether the parsers can load, lifecycle status and the latest reported Igneous error, if any. Does not start rendering. |
+| `:help igneous-setup`, `:help igneous-commands`, `:help :IgneousToggle`, `:help igneous-teardown` | Open the included Neovim help for setup, commands, the toggle and teardown. |
 
 Set `picker_sort = { key = "year", descending = true }` in Neovim `setup`
 to sort document rows in either picker using the same metadata order as the
 CLI and TUI. Telescope's `documents` and `labels` Lua exports can override
 this with their `sort` option.
-| `:IgneousTags JSON_ARRAY` | Replace the current note's tags with a JSON array of exact strings, e.g. `:IgneousTags ["systems/io", "to read"]`. `[]` clears tags. The change is one undo step in the buffer and requires `:write` to save. Start from a saved, unchanged regular UTF-8 note with LF or CRLF (up to 8 MiB). Malformed metadata and replacements that would discard comments are refused. If the file changes on disk before saving, reload and apply the edit again. |
-| `:checkhealth igneous` | Check the Neovim version requirement, whether the parsers can load, lifecycle status and the latest reported Igneous error, if any. Does not start rendering. |
-| `:help igneous-setup`, `:help igneous-commands`, `:help :IgneousToggle`, `:help igneous-teardown` | Open the included Neovim help for setup, commands, the toggle and teardown. |
 
 Setup is optional. This Lua configuration explicitly applies the defaults:
 

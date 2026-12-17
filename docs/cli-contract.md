@@ -183,7 +183,8 @@ an existing parent under the selected workspace. Empty, `.` and `..` path
 components, control characters, Windows-reserved filename characters and
 device names, and trailing dots or spaces in components are invalid.
 Reserved `.git` and `.igneous` components and configured exclusions are
-rejected. Creation checks for case variants of exclusions conservatively,
+rejected. Creation checks for case variants and canonically equivalent
+Unicode spellings of exclusions conservatively,
 including on case-sensitive volumes, and checks existing directory aliases
 by filesystem identity. Directory symlinks and Windows directory reparse
 points are not traversed. Unknown templates and invalid paths return `usage`

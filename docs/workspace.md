@@ -42,8 +42,9 @@ unsupported.
 letter or digit; remaining characters can also be `_` or `-`. Values may be
 empty but cannot contain NUL. YAML determines block indentation and final
 newlines. Templates apply for either configured or explicitly selected roots.
-Unlike literal scan exclusions, template creation checks case variants and
-existing directory aliases when applying exclusions.
+Unlike literal scan exclusions, template creation rejects case variants,
+canonically equivalent Unicode spellings, and existing directory aliases
+when applying exclusions.
 
 The file is read as bounded UTF-8 YAML (up to 64 KiB) with the same safe
 mapping, duplicate-key and YAML type rules as note metadata, without

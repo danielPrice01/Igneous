@@ -9,6 +9,7 @@ publish = false
 cap-fs-ext = "=4.0.3"
 cap-std = "=4.0.3"
 pulldown-cmark = { version = "=0.13.6", default-features = false }
+unicode-normalization = { version = "=0.1.25", default-features = false }
 yaml-rust2 = { version = "=0.13.2", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]

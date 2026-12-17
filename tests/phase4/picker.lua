@@ -117,6 +117,15 @@ if pickers then
     "Telescope reordered filtered metadata results"
   )
   require("telescope.actions").close(api.nvim_get_current_buf())
+  pickers.documents({ initial_mode = "normal", previewer = false, default_text = "wi" })
+  assert(
+    vim.wait(5000, function()
+      local entry = vim.bo.filetype == "TelescopePrompt" and state.get_selected_entry()
+      return entry and entry.value.path == "source.md"
+    end),
+    "short Telescope prompt did not filter the metadata-sorted rows"
+  )
+  require("telescope.actions").close(api.nvim_get_current_buf())
   pickers.documents({ initial_mode = "normal", previewer = false, sort = { key = "year" } })
   assert(
     vim.wait(5000, function()
