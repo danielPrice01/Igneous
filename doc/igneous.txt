@@ -152,6 +152,22 @@ COMMANDS                                                    *igneous-commands*
                           vim.keymap.set("i", "<F8>", "<Cmd>IgneousCompleteLink<CR>")
 <
 
+                                                                  *:IgneousPick*
+:IgneousPick KIND [QUERY]
+                        Select from workspace results using |vim.ui.select()|.
+                        KIND is documents, grep, labels, backlinks or related.
+                        Documents optionally takes a fuzzy title/path query.
+                        Grep finds literal, case-sensitive lines and prompts
+                        for text when omitted. Labels browses exact tags;
+                        selecting a tag opens its matching documents.
+                        Backlinks and related use the current saved note;
+                        related results show their scoring evidence.
+                        Selected notes open in a split. No mappings are set.
+                        With Telescope installed, load the optional extension:
+                          require("telescope").load_extension("igneous")
+                        Then use `:Telescope igneous documents` (or another KIND).
+                        The Lua exports accept `query` for documents and grep.
+
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.
 

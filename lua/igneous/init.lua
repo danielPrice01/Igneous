@@ -18,6 +18,7 @@ local local_graph_command = "IgneousLocalGraph"
 local graph_open_command = "IgneousGraphOpen"
 local follow_command = "IgneousFollowLink"
 local complete_command = "IgneousCompleteLink"
+local pick_command = "IgneousPick"
 local config, autocmds, presentation, backend, tags, graph_view, last_error, registered_commands
 local attached = {}
 local insert_session = 0
@@ -266,6 +267,20 @@ local function with_workspace_note(workspace, path, still_selected, open_note)
   end)
 end
 
+local function split_note(filename, layout)
+  local split = ({ vertical = "vsplit", tab = "tabedit" })[layout] or "split"
+  local opened = pcall(api.nvim_cmd, {
+    cmd = split,
+    mods = split ~= "tabedit" and { split = "belowright" } or nil,
+    args = { filename },
+    magic = { file = false, bar = false },
+  }, {})
+  if not opened then
+    report_backend_error("could not open the selected note")
+  end
+  return opened
+end
+
 local function open_graph_note()
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
   local row, options = api.nvim_win_get_cursor(win)[1], config
@@ -284,19 +299,116 @@ local function open_graph_note()
       and api.nvim_win_get_cursor(win)[1] == row
   end
   with_workspace_note(workspace, path, still_selected, function(filename)
-    local opened = pcall(api.nvim_cmd, {
-      cmd = "split",
-      mods = { split = "belowright" },
-      args = { filename },
-      magic = { file = false, bar = false },
-    }, {})
-    if not opened then
-      report_backend_error("could not open the selected note")
-    end
+    split_note(filename)
   end)
 end
 
-local function resolve_workspace(executable, start, current, done)
+local resolve_workspace, source_workspace
+
+--- Open a workspace picker. An optional presenter can use the same rows and
+--- selection handling as the default vim.ui.select.
+function M.pick(kind, query, present, sort)
+  local picker = require("igneous.picker")
+  if not picker.titles[kind] or (query and kind ~= "documents" and kind ~= "grep") then
+    report_backend_error("use :IgneousPick documents [QUERY], grep [TEXT], labels, backlinks, or related")
+    return
+  end
+  local options = config
+  if not options or options.backend == false then
+    report_backend_error("workspace pickers are disabled")
+    return
+  end
+  present = present or vim.ui.select
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  local name = api.nvim_buf_get_name(buf)
+  local function current()
+    return config == options
+      and api.nvim_get_current_win() == win
+      and api.nvim_get_current_buf() == buf
+      and api.nvim_buf_get_name(buf) == name
+  end
+  local function request(workspace, params)
+    if not current() then
+      return
+    end
+    backend.pick(options.backend, workspace.path, params, function(result, err)
+      if not current() then
+        return
+      end
+      if err then
+        report_backend_error(err)
+        return
+      end
+      local items = picker.rows(params.kind, result)
+      if not items then
+        report_backend_error("backend sent invalid picker results")
+        return
+      elseif #items == 0 then
+        vim.notify("Igneous: no matching picker results")
+        return
+      end
+      local prompt = picker.titles[params.kind] .. (result.truncated and " (first 128)" or "")
+      local chosen = false
+      present(items, { prompt = prompt, format_item = picker.format }, function(item, _, layout)
+        if chosen or not current() or not item or not vim.tbl_contains(items, item) then
+          return
+        end
+        chosen = true
+        if item.tag then
+          request(workspace, { kind = "documents", tag = item.tag, sort = sort })
+          return
+        end
+        with_workspace_note(workspace, item.path, current, function(filename)
+          if split_note(filename, layout) and item.line and config == options then
+            local opened = api.nvim_get_current_buf()
+            if
+              vim.fs.normalize(api.nvim_buf_get_name(opened), { expand_env = false }) == filename
+              and item.line <= api.nvim_buf_line_count(opened)
+              and api.nvim_buf_get_lines(opened, item.line - 1, item.line, true)[1] == item.text
+            then
+              api.nvim_win_set_cursor(0, { item.line, 0 })
+            else
+              report_backend_error("the matching line changed after search")
+            end
+          end
+        end)
+      end)
+    end)
+  end
+  local function run(text)
+    if not current() or (kind == "grep" and (not text or text == "")) then
+      return
+    end
+    if kind == "backlinks" or kind == "related" then
+      if name == "" or vim.bo[buf].buftype ~= "" then
+        report_backend_error("open a workspace note first")
+        return
+      end
+      source_workspace(options.backend, name, current, function(workspace, source)
+        request(workspace, { kind = kind, source = source })
+      end)
+    else
+      resolve_workspace(options.backend, vim.fn.getcwd(), current, function(root, canonical)
+        pin_graph_workspace(root, function(workspace, err)
+          if not current() then
+            return
+          elseif not workspace then
+            report_backend_error(err or "could not open the selected workspace")
+            return
+          end
+          request(workspace, { kind = kind, query = text, sort = sort })
+        end, canonical)
+      end)
+    end
+  end
+  if kind == "grep" and not query then
+    vim.ui.input({ prompt = "Igneous grep literal: " }, run)
+  else
+    run(query)
+  end
+end
+
+function resolve_workspace(executable, start, current, done)
   backend = backend or require("igneous.backend")
   backend.resolve_workspace(executable, start, function(root, err, canonical)
     if not current() then
@@ -310,7 +422,7 @@ local function resolve_workspace(executable, start, current, done)
   end)
 end
 
-local function source_workspace(executable, name, current, done)
+function source_workspace(executable, name, current, done)
   resolve_workspace(executable, vim.fn.getcwd(), current, function(root, canonical)
     pin_graph_workspace(root, function(workspace, pin_error)
       if not current() then
@@ -581,6 +693,7 @@ function M.setup(opts)
       graph_open_command,
       follow_command,
       complete_command,
+      pick_command,
     }) do
       if existing[name] then
         error("igneous.setup: :" .. name .. " is already defined", 2)
@@ -628,6 +741,14 @@ function M.setup(opts)
       desc = "Complete the Markdown link destination in Insert mode",
       force = false,
     })
+    api.nvim_create_user_command(pick_command, function(request)
+      local kind, query = request.args:match("^%s*(%S+)%s*(.*)$")
+      M.pick(kind, query ~= "" and query or nil)
+    end, {
+      nargs = "+",
+      desc = "Pick workspace documents, grep results, labels, backlinks, or related notes",
+      force = false,
+    })
     existing = api.nvim_get_commands({})
     registered_commands = {
       [command] = existing[command],
@@ -638,6 +759,7 @@ function M.setup(opts)
       [graph_open_command] = existing[graph_open_command],
       [follow_command] = existing[follow_command],
       [complete_command] = existing[complete_command],
+      [pick_command] = existing[pick_command],
     }
     autocmds = {
       api.nvim_create_autocmd({ "FileType", "BufEnter", "BufWinEnter" }, {

@@ -19,6 +19,8 @@ use igneous_core::{
 };
 use serde_json::{json, Value};
 
+mod pick;
+
 const MAX_FRAME: usize = 1_048_576;
 const MAX_WORK: usize = 64;
 const MAX_PATHS: usize = 16;
@@ -31,11 +33,12 @@ enum Event {
     Scanned(io::Result<Arc<Index>>),
     Watched(io::Result<Watcher>, Vec<String>),
     LinkResolved(io::Result<CursorLink>),
-    LinksCompleted(io::Result<Option<Value>>),
+    Queried(io::Result<Option<Value>>),
 }
 
 enum Work {
     Refresh,
+    Pick(pick::Query),
     Watch(Vec<String>),
     CompleteLink {
         source: String,
@@ -95,7 +98,7 @@ fn run() -> io::Result<()> {
             Event::Scanned(result) => session.publish(result)?,
             Event::Watched(result, paths) => session.publish_watch(result, &paths)?,
             Event::LinkResolved(result) => session.publish_link(result)?,
-            Event::LinksCompleted(result) => session.publish_completions(result)?,
+            Event::Queried(result) => session.publish_query(result)?,
         }
     }
     Ok(())
@@ -182,6 +185,10 @@ impl<W: Write> Session<W> {
                 self.error(Some(id), -32602, "expected empty params")?;
             }
             "workspace/graph" => self.graph(id, params)?,
+            "workspace/pick" => match pick::Query::parse(params) {
+                Some(query) => self.enqueue(id, Work::Pick(query))?,
+                None => self.error(Some(id), -32602, "invalid picker parameters")?,
+            },
             "workspace/completeHeading" => match heading_completion(params) {
                 Some(work) => self.enqueue(id, work)?,
                 None => self.error(
@@ -274,7 +281,7 @@ impl<W: Write> Session<W> {
         };
         let mut result = json!({
             "version":1,
-            "methods":["shutdown","workspace/completeHeading","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
+            "methods":["shutdown","workspace/completeHeading","workspace/completeLink","workspace/followLink","workspace/graph","workspace/pick","workspace/refresh","workspace/watch"],
             "capabilities":{"graph_labels":true,"graph_center":true}
         });
         if params.get("discover").is_some() {
@@ -411,15 +418,16 @@ impl<W: Write> Session<W> {
                         } => {
                             Event::LinkResolved(links::at_cursor(&workspace, &source, line, column))
                         }
+                        Work::Pick(query) => Event::Queried(query.run(&workspace)),
                         Work::CompleteLink { source, query } => {
-                            Event::LinksCompleted(complete_link(&workspace, &source, &query))
+                            Event::Queried(complete_link(&workspace, &source, &query))
                         }
                         Work::CompleteHeading {
                             source,
                             target,
                             query,
                             wiki,
-                        } => Event::LinksCompleted(complete_heading(
+                        } => Event::Queried(complete_heading(
                             &workspace, &source, &target, &query, wiki,
                         )),
                     };
@@ -500,7 +508,7 @@ impl<W: Write> Session<W> {
         self.start_next()
     }
 
-    fn publish_completions(&mut self, result: io::Result<Option<Value>>) -> io::Result<()> {
+    fn publish_query(&mut self, result: io::Result<Option<Value>>) -> io::Result<()> {
         if let Some(Some(id)) = self.active.take() {
             match result {
                 Ok(Some(result)) => self.result(id, result)?,

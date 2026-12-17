@@ -105,11 +105,41 @@ pub fn grep_with_metadata<'a>(
     text: &str,
     filter: DocumentFilter<'_>,
 ) -> io::Result<Vec<LineMatch<'a>>> {
+    grep_rows(workspace, index, text, filter, None)
+}
+
+/// Return up to `limit` literal matches in the same order as [`grep`],
+/// stopping after the requested prefix. The usual byte limit still applies.
+pub fn grep_prefix<'a>(
+    workspace: &Workspace,
+    index: &'a Index,
+    text: &str,
+    limit: usize,
+) -> io::Result<Vec<LineMatch<'a>>> {
+    grep_rows(
+        workspace,
+        index,
+        text,
+        DocumentFilter::default(),
+        Some(limit),
+    )
+}
+
+fn grep_rows<'a>(
+    workspace: &Workspace,
+    index: &'a Index,
+    text: &str,
+    filter: DocumentFilter<'_>,
+    limit: Option<usize>,
+) -> io::Result<Vec<LineMatch<'a>>> {
     if text.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "grep text must not be empty",
         ));
+    }
+    if limit == Some(0) {
+        return Ok(Vec::new());
     }
     let root = workspace.open()?;
     let mut matches = Vec::new();
@@ -149,6 +179,9 @@ pub fn grep_with_metadata<'a>(
                 line: offset + 1,
                 text: line.to_owned(),
             });
+            if limit == Some(matches.len()) {
+                return Ok(matches);
+            }
         }
     }
     Ok(matches)

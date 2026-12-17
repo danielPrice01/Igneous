@@ -3,6 +3,7 @@
 :IgneousGraph	igneous.txt	/*:IgneousGraph*
 :IgneousGraphOpen	igneous.txt	/*:IgneousGraphOpen*
 :IgneousLocalGraph	igneous.txt	/*:IgneousLocalGraph*
+:IgneousPick	igneous.txt	/*:IgneousPick*
 :IgneousRefresh	igneous.txt	/*:IgneousRefresh*
 :IgneousTags	igneous.txt	/*:IgneousTags*
 :IgneousToggle	igneous.txt	/*:IgneousToggle*

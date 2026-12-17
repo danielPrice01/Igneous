@@ -216,10 +216,12 @@ end
 local follow_method = "workspace/followLink"
 local completion_method = "workspace/completeLink"
 local heading_method = "workspace/completeHeading"
+local picker_method = "workspace/pick"
 local link_operations = {
   [follow_method] = "following links",
   [completion_method] = "link completion",
   [heading_method] = "heading completion",
+  [picker_method] = "workspace pickers",
 }
 
 local function send_link_request(state)
@@ -536,6 +538,10 @@ end
 --- Find anchor completions without refreshing the backend's live index.
 function M.complete_heading(executable, root, params, done)
   link_request(executable, root, heading_method, params, done)
+end
+
+function M.pick(executable, root, params, done)
+  link_request(executable, root, picker_method, params, done)
 end
 
 --- Refresh and query the graph through the active workspace backend.

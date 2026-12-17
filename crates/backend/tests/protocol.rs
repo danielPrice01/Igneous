@@ -148,7 +148,7 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
             "id":1,
             "result":{
                 "version":1,
-                "methods":["shutdown","workspace/completeHeading","workspace/completeLink","workspace/followLink","workspace/graph","workspace/refresh","workspace/watch"],
+                "methods":["shutdown","workspace/completeHeading","workspace/completeLink","workspace/followLink","workspace/graph","workspace/pick","workspace/refresh","workspace/watch"],
                 "capabilities":{"graph_labels":true,"graph_center":true}
             }
         })
@@ -173,6 +173,73 @@ fn fragmented_handshake_coalesced_requests_and_shutdown() {
         backend.replies.recv_timeout(Duration::from_secs(5)),
         Err(mpsc::RecvTimeoutError::Disconnected)
     ));
+}
+
+#[test]
+fn picker_reuses_search_labels_and_link_evidence() {
+    let mut backend = Backend::start();
+    backend.send(backend.init(&[1]));
+    assert!(backend.reply()["result"]["methods"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("workspace/pick")));
+    fs::write(
+        backend.root.join("a.md"),
+        "---\ntitle: Wind\ntags: [systems/io]\n---\nneedle\n[b](b.md)",
+    )
+    .unwrap();
+    fs::write(
+        backend.root.join("b.md"),
+        "---\ntags: [systems, systems/io]\n---\n[a](a.md)",
+    )
+    .unwrap();
+    let call = |backend: &mut Backend, id, params| backend.call(id, "workspace/pick", params);
+    assert_eq!(
+        call(&mut backend, 2, json!({"kind":"documents","query":"wind"}))["result"]["items"],
+        json!([{"path":"a.md","title":"Wind"}])
+    );
+    assert_eq!(
+        call(&mut backend, 3, json!({"kind":"grep","query":"needle"}))["result"]["items"],
+        json!([{"path":"a.md","line":5,"text":"needle"}])
+    );
+    assert_eq!(
+        call(&mut backend, 4, json!({"kind":"labels"}))["result"]["items"],
+        json!([{"tag":"systems"},{"tag":"systems/io"}])
+    );
+    assert_eq!(
+        call(&mut backend, 5, json!({"kind":"documents","tag":"systems"}))["result"]["items"],
+        json!([{"path":"b.md","title":"b"}])
+    );
+    assert_eq!(
+        call(&mut backend, 6, json!({"kind":"backlinks","source":"a.md"}))["result"]["items"],
+        json!([{"path":"b.md"}])
+    );
+    assert_eq!(
+        call(&mut backend, 7, json!({"kind":"related","source":"a.md"}))["result"]["items"],
+        json!([{"path":"b.md","score":5,"shared_tags":["systems/io"],"incoming":true,"outgoing":true}])
+    );
+    assert_eq!(
+        call(&mut backend, 8, json!({"kind":"grep","query":""}))["error"]["code"],
+        -32602
+    );
+    assert_eq!(
+        call(
+            &mut backend,
+            9,
+            json!({"kind":"backlinks","source":"missing.md"})
+        )["error"]["code"],
+        -32006
+    );
+    for n in 0..130 {
+        fs::write(backend.root.join(format!("extra{n:03}.md")), "").unwrap();
+    }
+    let result = call(&mut backend, 10, json!({"kind":"documents"}));
+    assert_eq!(result["result"]["items"].as_array().unwrap().len(), 128);
+    assert_eq!(result["result"]["truncated"], true);
+    fs::write(backend.root.join("large.md"), "broad\n".repeat(100_001)).unwrap();
+    let result = call(&mut backend, 11, json!({"kind":"grep","query":"broad"}));
+    assert_eq!(result["result"]["items"].as_array().unwrap().len(), 128);
+    assert_eq!(result["result"]["truncated"], true);
 }
 
 #[test]

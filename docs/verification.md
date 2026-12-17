@@ -23,11 +23,12 @@ using the same Cargo home as the verifier.
 | `graph` | Build the private backend and check native Unicode and ASCII graph views, labels and colors, local graph selection, safe opening and return, isolated notes, read-only buffers and teardown. |
 | `follow` | Build the private backend and exercise `:IgneousFollowLink` in Neovim with exact paths, Unicode headings, CRLF/BOM, ambiguous and escaping links, stale buffers and existing keymaps. |
 | `completion` | Build the private backend and exercise native Insert-mode completion for local Markdown and wiki links, including escaped paths and heading IDs, stale replies and coexistence with existing completion. |
+| `picker` | Exercise all five native pickers, result selection, exact labels, literal paths, and rejection of selection after teardown. `rust G02` checks the shared provider protocol. |
 | `tui` | Check CLI usage and handoff to an isolated Neovim server. On Unix, exercise the real browser in a PTY: list, graph, preview, resize, shared configuration precedence, escaping note content, local editor handoff and terminal restoration. Compare exact node and edge sets with both Neovim graph modes on shared empty and cyclic fixtures. |
 | `ledger [FEATURE_ID]` | Run the ledger test suite, then validate the planning ledger, optionally for one feature (e.g. `python scripts/verify.py ledger A01`). |
 | `editor [FEATURE_ID]` | Run the isolated Phase 1 headless editor tests; choose `G01`, `A01`, `A02`, or `G03` to run one feature. |
 | `lua` | Run StyLua, Luacheck and LuaLS against the editor code and test fixtures, using the pinned Neovim 0.10.0 definitions in both lanes. |
-| `owner [PROFILE]` | Run the pinned owner-plugin compatibility fixtures. Set `IGNEOUS_OWNER_REPOS` to an absolute directory containing the Git repositories named by `tests/phase1/owner-pins.json`. Profiles are `navigation`, `editing`, `presentation`, and `combined`. Telescope needs ripgrep on `PATH`. This selector is separate from `all`. |
+| `owner [PROFILE]` | Run the pinned owner-plugin compatibility fixtures. Set `IGNEOUS_OWNER_REPOS` to an absolute directory containing the Git repositories named by `tests/phase1/owner-pins.json`. Profiles are `navigation`, `editing`, `presentation`, `combined`, and `picker`. The picker profile checks native/Telescope selection in both load orders. Telescope needs ripgrep on `PATH` for the navigation profile. This selector is separate from `all`. |
 
 **Windows console smoke test:** In a disposable workspace, create two Markdown
 notes with a relative link. Run `igneous tui --no-color` from Windows Terminal

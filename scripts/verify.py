@@ -12,12 +12,13 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags", "graph", "follow", "completion", "tui")
+CHECKS = ("infra", "contracts", "nvim", "rust", "ledger", "lua", "editor", "backend", "parity", "tags", "graph", "follow", "completion", "picker", "tui")
 OWNER_TESTS = {
     "navigation": "owner_navigation.lua",
     "editing": "owner_editing.lua",
     "presentation": "owner_presentation.lua",
     "combined": "owner_combined.lua",
+    "picker": "../phase4/picker.lua",
 }
 RUST_TESTS = {
     "B01": ("workspace",),
@@ -42,6 +43,7 @@ RUST_TESTS = {
     "D06": ("links",),
     "D07": ("links",),
     "F01": ("cli",),
+    "G02": ("protocol",),
     "G04": ("cli",),
     "G06": ("cli",),
 }
@@ -134,9 +136,11 @@ def run_owner(directory, profile):
             files.extractall(pack / name)
 
     profiles = [profile] if profile else OWNER_TESTS
-    backend = build_backend(directory)[0] if "navigation" in profiles else None
+    backend = build_backend(directory)[0] if {"navigation", "picker"}.intersection(profiles) else None
     for name in profiles:
-        orders = [("baseline",), ("owner-first",), ("igneous-first",)] if name == "combined" else [()]
+        orders = [("owner-first",), ("igneous-first",)] if name in {"combined", "picker"} else [()]
+        if name == "combined":
+            orders.insert(0, ("baseline",))
         for arguments in orders:
             with tempfile.TemporaryDirectory(prefix=f"{name} ", dir=directory) as fixture:
                 working = Path(fixture)
@@ -147,6 +151,9 @@ def run_owner(directory, profile):
                 env["IGNEOUS_OWNER_PLUGINS"] = str(pack)
                 if name == "navigation":
                     env["IGNEOUS_TEST_BACKEND"] = str(backend)
+                if name == "picker":
+                    headless(suite / OWNER_TESTS[name], working, ROOT, backend, *arguments, env=env)
+                    continue
                 headless(suite / OWNER_TESTS[name], working, *arguments, env=env)
 
 
@@ -189,7 +196,7 @@ def run(selector, directory, feature):
     elif selector == "nvim":
         version("nvim", r"NVIM v(\d+\.\d+\.\d+).*", (0, 10, 0), os.getenv("VERIFY_NVIM"))
         headless(ROOT / "tests/probes/nvim.lua", directory)
-    elif selector in ("backend", "parity", "graph", "follow", "completion"):
+    elif selector in ("backend", "parity", "graph", "follow", "completion", "picker"):
         executable, env = build_backend(directory)
         if selector == "parity":
             env["IGNEOUS_TEST_BACKEND"] = str(executable)
@@ -197,6 +204,9 @@ def run(selector, directory, feature):
             return
         workspace = directory / "notes"
         workspace.mkdir()
+        if selector == "picker":
+            headless(ROOT / "tests/phase4/picker.lua", workspace, ROOT, executable)
+            return
         if selector == "follow":
             headless(ROOT / "tests/phase4/follow_link.lua", workspace, ROOT, executable)
             return
@@ -249,6 +259,9 @@ def run(selector, directory, feature):
     elif selector == "rust":
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(directory / "target")}
         if feature:
+            if feature == "G02":
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "picker_reuses", env=env)
+                return
             targets = [arg for name in RUST_TESTS[feature] for arg in ("--test", name)]
             package = "igneous" if feature in ("B07", "F01", "G04", "G06") else "igneous-core"
             case = ["same_relative_note_stays_isolated"] if feature == "B07" else []
