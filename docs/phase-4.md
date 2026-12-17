@@ -37,6 +37,11 @@ short-form temp path. The follow-up compares canonical paths in these
 checks and keeps file identity checks before moving the cursor.
 Independent review of the Windows fix confirmed that canonical comparison
 retains workspace containment and the existing file and content checks.
+The [second hosted run](https://github.com/danielPrice01/Igneous/actions/runs/50104729174)
+cleared the original failures and exposed another raw-path assertion in
+the configured workspace fixture. The configured workspace, workspace
+switching and optional Telescope fixtures now compare canonical paths
+while still checking the exact expected root or note.
 
 ## Independent Phase 4 skill verification
 

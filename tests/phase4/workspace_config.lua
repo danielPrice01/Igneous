@@ -19,10 +19,11 @@ vim.fn.writefile(config, "user config.yaml")
 vim.env.IGNEOUS_CONFIG = vim.fs.joinpath(base, "user config.yaml")
 
 local function live(root, documents)
+  local expected = vim.fs.normalize(assert(uv.fs_realpath(root)), { expand_env = false })
   assert(
     vim.wait(5000, function()
       local status = backend.status()
-      return status and status.root == vim.fs.normalize(root, { expand_env = false }) and status.documents == documents
+      return status and status.root == expected and status.documents == documents
     end),
     "wrong live workspace: " .. vim.inspect(backend.status())
   )

@@ -86,7 +86,8 @@ if pickers then
   end
   assert(vim.fn.mkdir(".igneous") == 1 and vim.fn.mkdir("nested") == 1)
   vim.fn.writefile({ "# Wrong workspace path" }, "nested/target %.md")
-  local root = vim.fn.getcwd()
+  local uv = vim.uv --[[@as table]]
+  local target = assert(uv.fs_realpath("target %.md"))
   vim.cmd.lcd("nested")
   pickers.backlinks({ initial_mode = "normal", previewer = false })
   assert(vim.wait(5000, function()
@@ -95,8 +96,7 @@ if pickers then
   actions.select_vertical(api.nvim_get_current_buf())
   assert(
     vim.wait(5000, function()
-      return api.nvim_get_current_win() ~= origin_win
-        and api.nvim_buf_get_name(0) == vim.fs.joinpath(root, "target %.md")
+      return api.nvim_get_current_win() ~= origin_win and uv.fs_realpath(api.nvim_buf_get_name(0)) == target
     end),
     "alternate Telescope action bypassed workspace path resolution"
   )

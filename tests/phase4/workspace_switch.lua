@@ -1,6 +1,7 @@
 local repository, executable = arg[1], arg[2]
 vim.opt.runtimepath:prepend(repository)
 local api = vim.api
+local uv = vim.uv --[[@as table]]
 local igneous = require("igneous")
 local backend = require("igneous.backend")
 local system = vim.system
@@ -46,10 +47,11 @@ local function graph(path, other)
 end
 
 local function live(root)
+  local expected = vim.fs.normalize(assert(uv.fs_realpath(root)), { expand_env = false })
   assert(
     vim.wait(5000, function()
       local status = backend.status()
-      return status and status.root == vim.fs.normalize(root, { expand_env = false })
+      return status and status.root == expected
     end),
     "wrong active workspace: " .. vim.inspect(backend.status())
   )
