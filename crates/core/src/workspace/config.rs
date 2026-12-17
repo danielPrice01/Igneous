@@ -1,8 +1,9 @@
 //! Read the configuration file explicitly selected through IGNEOUS_CONFIG.
 
-use super::{canonical_directory, is_relative_path, open_root, read_document};
+use super::{canonical_directory, is_relative_path, open_root, read_document, templates};
 use crate::metadata::{self, Value};
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
 };
@@ -13,6 +14,7 @@ const MAX_BYTES: u64 = 64 * 1024;
 pub(super) struct Config {
     pub(super) root: Option<PathBuf>,
     pub(super) exclusions: Vec<PathBuf>,
+    pub(super) templates: BTreeMap<String, String>,
 }
 
 impl Config {
@@ -44,7 +46,7 @@ impl Config {
         }
         let text =
             std::str::from_utf8(&bytes).map_err(|_| invalid("configuration must be UTF-8"))?;
-        let (fields, _) = metadata::parse_header(text).map_err(|error| {
+        let (mut fields, _) = metadata::parse_header(text).map_err(|error| {
             invalid(format!(
                 "line {}, column {}: {}",
                 error.line, error.column, error.message
@@ -79,7 +81,26 @@ impl Config {
                 ))
             }
         };
-        Ok(Self { root, exclusions })
+        let templates = match fields.remove("templates") {
+            None => BTreeMap::new(),
+            Some(Value::Mapping(values)) => values
+                .into_iter()
+                .map(|(name, value)| match value {
+                    Value::String(text) if templates::valid_name(&name) && !text.contains('\0') => {
+                        Ok((name, text))
+                    }
+                    _ => Err(invalid(format!(
+                        "invalid template {name:?}: expected an ASCII identifier and a string without NUL bytes"
+                    ))),
+                })
+                .collect::<io::Result<_>>()?,
+            Some(_) => return Err(invalid("templates must be a mapping of names to strings")),
+        };
+        Ok(Self {
+            root,
+            exclusions,
+            templates,
+        })
     }
 }
 

@@ -22,15 +22,28 @@ workspace: notes
 exclude:
   - drafts
   - "reference/private note.md"
+templates:
+  meeting: |
+    # Meeting
+
+    ## Notes
 ```
 
-Both keys are optional. `workspace` is a nonempty path string. An explicit
+All keys are optional. `workspace` is a nonempty path string. An explicit
 `--workspace DIR` or `:IgneousRefresh DIR` wins over it; otherwise the configured
 root wins over vault discovery. Relative roots are resolved from the frontend's
 working directory. `exclude` is a list of literal workspace-relative paths and
 applies even when the root is explicitly selected. It adds to any caller-supplied
 exclusions. Use `/` as the portable separator; globs and parent traversal are
 unsupported.
+
+`templates` maps case-sensitive ASCII names to literal Markdown strings for
+[`igneous new`](cli-contract.md#creating-from-a-template). Names start with a
+letter or digit; remaining characters can also be `_` or `-`. Values may be
+empty but cannot contain NUL. YAML determines block indentation and final
+newlines. Templates apply for either configured or explicitly selected roots.
+Unlike literal scan exclusions, template creation checks case variants and
+existing directory aliases when applying exclusions.
 
 The file is read as bounded UTF-8 YAML (up to 64 KiB) with the same safe
 mapping, duplicate-key and YAML type rules as note metadata, without

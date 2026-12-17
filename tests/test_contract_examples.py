@@ -54,11 +54,13 @@ class ContractExamples(unittest.TestCase):
         grammar, = blocks(document, "text")
         commands = re.findall(r"^\| `([a-z]+)` \|", document, re.M)
         self.assertIn("list", commands)
+        self.assertIn("new", commands)
         self.assertIn("tui", commands)
         expected = ["igneous --version", "igneous --help", "igneous COMMAND --help"]
         sort = " [--sort-by FIELD [--descending]]"
         arguments = {"inspect": " PATH", "related": " PATH", "validate": " [PATH]", "search": " QUERY",
-                     "grep": " TEXT", "tui": f" [FILTER ...]{sort} [--no-color] [--editor EXE] [--nvim-server ADDR]"}
+                     "grep": " TEXT", "new": " TEMPLATE [--] PATH",
+                     "tui": f" [FILTER ...]{sort} [--no-color] [--editor EXE] [--nvim-server ADDR]"}
         for command in commands:
             prefix = "igneous [--workspace DIR]"
             if command != "tui":

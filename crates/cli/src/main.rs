@@ -132,6 +132,20 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
     }
     let current = std::env::current_dir().map_err(Failure::io)?;
     let workspace = Workspace::configured(&current, root.as_deref()).map_err(Failure::io)?;
+    if command == Command::New {
+        let template = options.template.as_deref().expect("new requires TEMPLATE");
+        let path = options.operand.as_deref().expect("new requires PATH");
+        workspace
+            .create_from_template(template, path)
+            .map_err(|error| {
+                if error.kind() == io::ErrorKind::InvalidInput {
+                    Failure::new(2, "usage", error.to_string())
+                } else {
+                    Failure::io(error)
+                }
+            })?;
+        return Ok((json!({"path":path}), vec![path.into()]));
+    }
     let single_note = match command {
         Command::Inspect | Command::Validate => options.operand.as_deref(),
         _ => None,
@@ -167,6 +181,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
     let index = snapshot.map_err(Failure::io)?;
     match command {
         Command::Doctor => unreachable!("doctor handled above"),
+        Command::New => unreachable!("new handled above"),
         Command::Refresh => {
             let count = index.documents(Filter::default()).count();
             Ok((

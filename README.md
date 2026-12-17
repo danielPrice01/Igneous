@@ -2,8 +2,8 @@
 
 Igneous provides mode-aware Markdown rendering in Neovim. It uses the
 editor's Tree-sitter parsers and leaves the Markdown source intact. The
-shared Rust core also powers a read-only CLI for workspace discovery, label
-filters, metadata inspection and validation.
+shared Rust core also powers the CLI for workspace discovery, label filters,
+metadata inspection, validation and explicit creation from templates.
 
 Put the repository on Neovim's `runtimepath` using your plugin manager or
 a native package. Rendering activates for ordinary Markdown buffers and
@@ -18,6 +18,9 @@ cargo build --locked -p igneous -p igneous-backend
 ```
 
 Use `target/debug/igneous --help` (or `target/debug/igneous.exe` on Windows).
+With a template configured, use `igneous --workspace notes new meeting "Team notes.md"`
+to create a note without replacing an existing file. See
+[shared configuration](docs/workspace.md#shared-configuration).
 To enable `:IgneousRefresh`, put `igneous-backend` on `PATH` or set the
 `backend` option to its executable path. Refresh starts a live index on
 demand. `:IgneousTags` edits the current note's labels in one undo step;

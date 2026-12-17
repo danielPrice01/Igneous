@@ -15,6 +15,7 @@ pub enum Command {
     Inspect,
     Related,
     Validate,
+    New,
     Tui,
 }
 
@@ -75,6 +76,12 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
         "Validate one note or the workspace",
     ),
     (
+        Command::New,
+        "new",
+        " TEMPLATE [--] PATH",
+        "Create a new Markdown note from a configured template",
+    ),
+    (
         Command::Tui,
         "tui",
         " [FILTER ...] [--sort-by FIELD [--descending]] [--no-color] [--editor EXE] [--nvim-server ADDR]",
@@ -101,6 +108,7 @@ pub enum Action {
 pub struct Options {
     /// The command's validated positional path or query, when supplied.
     pub operand: Option<String>,
+    pub template: Option<String>,
     pub all: Vec<String>,
     pub any: Vec<String>,
     pub exclude: Vec<String>,
@@ -154,6 +162,9 @@ pub fn help(command: Option<Command>) -> String {
             }
             if command == Command::Grep {
                 text.push_str("\nTEXT is one nonempty, case-sensitive Unicode literal. Use -- before TEXT starting with -.\n");
+            }
+            if command == Command::New {
+                text.push_str("\nTEMPLATE names a literal Markdown string under templates in IGNEOUS_CONFIG.\nPATH is a workspace-relative .md path with an existing parent directory.\nUse -- before a PATH starting with -. Existing entries are never replaced.\n");
             }
             if matches!(
                 command,
@@ -392,7 +403,16 @@ pub fn parse(
                 values.push(tag);
             }
         }
-        Command::Inspect | Command::Related | Command::Validate => {
+        Command::New | Command::Inspect | Command::Related | Command::Validate => {
+            if command == Command::New {
+                options.template = Some(
+                    arguments
+                        .next()
+                        .and_then(|value| value.into_string().ok())
+                        .filter(|value| !value.is_empty() && !value.starts_with('-'))
+                        .ok_or("new requires a configured TEMPLATE name")?,
+                );
+            }
             let positional = arguments.next();
             let explicit = positional.as_deref().is_some_and(|arg| arg == "--");
             let positional = if explicit {
@@ -405,8 +425,12 @@ pub fn parse(
                 if !explicit && text.starts_with('-') {
                     return Err("unexpected option; use -- before a PATH starting with -".into());
                 }
-                options.operand = Some(note_id(Path::new(text))?);
-            } else if matches!(command, Command::Inspect | Command::Related) {
+                options.operand = Some(if command == Command::New {
+                    text.to_owned()
+                } else {
+                    note_id(Path::new(text))?
+                });
+            } else if command != Command::Validate {
                 return Err(format!("{name} requires PATH"));
             }
         }

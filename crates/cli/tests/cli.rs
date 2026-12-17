@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -28,6 +28,15 @@ impl Fixture {
             .unwrap()
     }
 
+    fn configured_cli(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_igneous"));
+        command
+            .current_dir(&self.0)
+            .env("IGNEOUS_CONFIG", self.0.join("templates.yaml"))
+            .args(args);
+        command
+    }
+
     fn machine(&self, status: i32, args: &[&str]) -> Value {
         let mut argv = vec!["--json"];
         argv.extend_from_slice(args);
@@ -44,6 +53,264 @@ impl Fixture {
         assert_eq!(response["ok"], status == 0);
         response[if status == 0 { "data" } else { "error" }].clone()
     }
+}
+
+const TEMPLATE_CONFIG: &str = "workspace: notes\nexclude: [drafts]\ntemplates:\n  meeting: |\n    ---\n    tags: [meeting]\n    ---\n    # Séance {{title}}\n    $(touch EXECUTED) ${HOME}\n  empty: ''\n";
+const TEMPLATE_SOURCE: &str =
+    "---\ntags: [meeting]\n---\n# Séance {{title}}\n$(touch EXECUTED) ${HOME}\n";
+
+#[test]
+fn templates_create_only_on_request_and_keep_literal_markdown() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.0.join("notes/team")).unwrap();
+    fs::create_dir(fixture.0.join("alternate")).unwrap();
+    let config = fixture.0.join("templates.yaml");
+    fs::write(&config, TEMPLATE_CONFIG).unwrap();
+    let call = |args: &[&str]| fixture.configured_cli(args).output().unwrap();
+    assert!(call(&["list"]).status.success());
+    assert!(call(&["new", "--help"]).status.success());
+    assert_eq!(
+        fs::read_dir(fixture.0.join("notes/team")).unwrap().count(),
+        0
+    );
+    fs::write(fixture.0.join("notes/invalid-utf8.md"), [0xff]).unwrap();
+
+    let args = ["--json", "new", "meeting", "team/Séance 1.MD"];
+    let output = call(&args);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({"schema_version":1,"ok":true,"data":{"path":"team/Séance 1.MD"}})
+    );
+    let note = fixture.0.join("notes/team/Séance 1.MD");
+    assert_eq!(fs::read(&note).unwrap(), TEMPLATE_SOURCE.as_bytes());
+    fs::write(&note, "externally edited").unwrap();
+    let conflict = call(&args);
+    assert_eq!(conflict.status.code(), Some(3));
+    assert_eq!(fs::read_to_string(&note).unwrap(), "externally edited");
+    assert_eq!(
+        fs::read_dir(fixture.0.join("notes/team")).unwrap().count(),
+        1
+    );
+    assert!(!fixture.0.join("EXECUTED").exists());
+    assert_eq!(fs::read_to_string(config).unwrap(), TEMPLATE_CONFIG);
+
+    let output = call(&[
+        "--workspace",
+        "alternate",
+        "new",
+        "empty",
+        "--",
+        "-empty.md",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"-empty.md\n");
+    assert_eq!(
+        fs::read(fixture.0.join("alternate/-empty.md")).unwrap(),
+        b""
+    );
+}
+
+#[test]
+fn templates_refuse_bad_requests_without_writing() {
+    let fixture = Fixture::new();
+    for path in ["notes/.igneous", "notes/.git", "notes/drafts"] {
+        fs::create_dir_all(fixture.0.join(path)).unwrap();
+    }
+    let config = fixture.0.join("templates.yaml");
+    fs::write(&config, TEMPLATE_CONFIG).unwrap();
+    let absolute = fixture.0.join("outside.md");
+    for (args, status, code) in [
+        (&["new"][..], 2, "usage"),
+        (&["new", "meeting"], 2, "usage"),
+        (&["new", "unknown", "note.md"], 2, "usage"),
+        (&["new", "meeting", "../outside.md"], 2, "usage"),
+        (&["new", "meeting", absolute.to_str().unwrap()], 2, "usage"),
+        (&["new", "meeting", r"C:\outside.md"], 2, "usage"),
+        (&["new", "meeting", "a.md:extra.md"], 2, "usage"),
+        (&["new", "meeting", "NUL.md"], 2, "usage"),
+        (&["new", "meeting", "wrong.txt"], 2, "usage"),
+        (&["new", "meeting", "absent/note.md"], 3, "io"),
+        (&["new", "meeting", ".git/note.md"], 2, "usage"),
+        (&["new", "meeting", ".igneous/note.md"], 2, "usage"),
+        (&["new", "meeting", "drafts/note.md"], 2, "usage"),
+    ] {
+        let output = fixture
+            .configured_cli(&["--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(response["error"]["code"], code);
+    }
+    assert_eq!(
+        fixture.machine(2, &["new", "meeting", "note.md"])["code"],
+        "usage"
+    );
+    fs::write(&config, "workspace: notes\ntemplates: {meeting: [a, b]}\n").unwrap();
+    let output = fixture
+        .configured_cli(&["--json", "new", "meeting", "note.md"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("template"));
+    for path in ["notes/.igneous", "notes/.git", "notes/drafts"] {
+        assert_eq!(fs::read_dir(fixture.0.join(path)).unwrap().count(), 0);
+    }
+    assert_eq!(fs::read_dir(fixture.0.join("notes")).unwrap().count(), 3);
+    assert!(!absolute.exists());
+}
+
+#[test]
+fn templates_refuse_excluded_directory_and_file_aliases() {
+    let fixture = Fixture::new();
+    let notes = fixture.0.join("notes");
+    fs::create_dir_all(notes.join("drafts")).unwrap();
+    fs::create_dir_all(notes.join("Team/private")).unwrap();
+    fs::create_dir_all(notes.join("Café")).unwrap();
+    fs::write(
+        fixture.0.join("templates.yaml"),
+        "workspace: notes\nexclude: [drafts, team/private, Café, blocked.md]\ntemplates: {meeting: body}\n",
+    )
+    .unwrap();
+    for path in ["DRAFTS/note.md", "Team/private/note.md", "BLOCKED.MD"] {
+        let output = fixture
+            .configured_cli(&["--json", "new", "meeting", path])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{path}: {output:?}");
+        assert!(!notes.join(path).exists());
+    }
+
+    // Exercise filesystem identity independently of case comparison on
+    // volumes where composed and decomposed names alias one another.
+    let alias = "Cafe\u{301}/note.md";
+    if notes.join("Cafe\u{301}").is_dir() {
+        let output = fixture
+            .configured_cli(&["new", "meeting", alias])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{alias}: {output:?}");
+        assert!(!notes.join(alias).exists());
+    }
+
+    let result = fixture
+        .configured_cli(&["new", "meeting", "Team/allowed.md"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(notes.join("Team/allowed.md")).unwrap(), b"body");
+}
+
+#[test]
+fn templates_have_one_winner_when_creating_the_same_note() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.0.join("notes")).unwrap();
+    fs::write(
+        fixture.0.join("templates.yaml"),
+        "workspace: notes\ntemplates: {first: body one, second: body two}\n",
+    )
+    .unwrap();
+    let first = fixture
+        .configured_cli(&["new", "first", "note.md"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let second = fixture
+        .configured_cli(&["new", "second", "note.md"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let statuses = [first, second].map(|mut child| child.wait().unwrap().code());
+    let expected = match statuses {
+        [Some(0), Some(3)] => "body one",
+        [Some(3), Some(0)] => "body two",
+        _ => panic!("expected exactly one creation: {statuses:?}"),
+    };
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("notes/note.md")).unwrap(),
+        expected
+    );
+    assert_eq!(fs::read_dir(fixture.0.join("notes")).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn templates_report_write_failure_without_unlinking_or_replacing_the_note() {
+    let fixture = Fixture::new();
+    let notes = fixture.0.join("notes");
+    fs::create_dir(&notes).unwrap();
+    let template = "x".repeat(4096);
+    let config = fixture.0.join("templates.yaml");
+    fs::write(
+        &config,
+        format!("workspace: notes\ntemplates: {{large: {template}}}\n"),
+    )
+    .unwrap();
+    let output = Command::new("sh")
+        .current_dir(&fixture.0)
+        .env("IGNEOUS_CONFIG", config)
+        .args([
+            "-c",
+            "trap '' XFSZ; ulimit -f 1 || exit 99; exec \"$@\"",
+            "file-size-limited",
+            env!("CARGO_BIN_EXE_igneous"),
+            "--json",
+            "new",
+            "large",
+            "note.md",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let message = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+    assert_eq!(message["error"]["code"], "io");
+    let note = notes.join("note.md");
+    let partial = fs::read(&note).unwrap();
+    assert!(!partial.is_empty() && partial.len() < template.len());
+    assert!(template.as_bytes().starts_with(&partial));
+    assert_eq!(fs::read_dir(&notes).unwrap().count(), 1);
+
+    let retry = fixture
+        .configured_cli(&["new", "large", "note.md"])
+        .output()
+        .unwrap();
+    assert_eq!(retry.status.code(), Some(3), "{retry:?}");
+    assert_eq!(fs::read(note).unwrap(), partial);
+}
+
+#[cfg(unix)]
+#[test]
+fn templates_refuse_parent_and_destination_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let notes = fixture.0.join("notes");
+    fs::create_dir(&notes).unwrap();
+    let outside = fixture.0.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let original = outside.join("unchanged.md");
+    fs::write(&original, "original").unwrap();
+    symlink(&original, notes.join("existing.md")).unwrap();
+    symlink(outside.join("missing.md"), notes.join("dangling.md")).unwrap();
+    symlink(&outside, notes.join("escape")).unwrap();
+    fs::write(fixture.0.join("templates.yaml"), TEMPLATE_CONFIG).unwrap();
+    for path in ["existing.md", "dangling.md", "escape/new.md"] {
+        let output = fixture
+            .configured_cli(&["new", "meeting", path])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3), "{path}: {output:?}");
+    }
+    assert_eq!(fs::read_to_string(&original).unwrap(), "original");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&notes).unwrap().count(), 3);
+    assert!(fs::symlink_metadata(notes.join("dangling.md"))
+        .unwrap()
+        .is_symlink());
 }
 
 #[test]
@@ -659,6 +926,10 @@ fn skill_inventory_matches_recursive_help_and_examples_run() {
     // regardless of the test host or its Git configuration.
     let lf = SKILL.replace("\r\n", "\n");
     let crlf = lf.replace('\n', "\r\n");
+    let config = skill_block(&lf, "### Templates", "```yaml")
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(fixture.0.join("templates.yaml"), format!("{config}\n")).unwrap();
     let mut examples = Vec::new();
     for skill in [&lf, &crlf] {
         let inventory = |heading| {
@@ -683,13 +954,17 @@ fn skill_inventory_matches_recursive_help_and_examples_run() {
         let argv: Vec<_> = example.iter().map(String::as_str).collect();
         let (program, args) = argv.split_first().unwrap();
         assert_eq!(*program, "igneous");
-        let output = fixture.cli(args);
+        let output = fixture.configured_cli(args).output().unwrap();
         assert!(output.status.success(), "{args:?}: {output:?}");
         if args.contains(&"--json") {
             let response: Value = serde_json::from_slice(&output.stdout).unwrap();
             assert_eq!(response["ok"], true);
         }
     }
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("notes/Team notes.md")).unwrap(),
+        "# Meeting\n\n## Notes\n"
+    );
 }
 
 fn skill_block<'a>(skill: &'a str, heading: &str, fence: &str) -> impl Iterator<Item = &'a str> {

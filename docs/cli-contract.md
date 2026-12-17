@@ -21,6 +21,7 @@ igneous [--workspace DIR] [--json] related PATH
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous [--workspace DIR] [--json] search QUERY [FILTER ...]
 igneous [--workspace DIR] [--json] grep TEXT [FILTER ...]
+igneous [--workspace DIR] [--json] new TEMPLATE [--] PATH
 igneous [--workspace DIR] tui [FILTER ...] [--sort-by FIELD [--descending]] [--no-color] [--editor EXE] [--nvim-server ADDR]
 ```
 
@@ -44,6 +45,7 @@ and cannot escape. Use `--` before a note path starting with a hyphen.
 | `inspect` | `path`, `metadata` (object or null), `diagnostics` as in [note format](metadata.md) |
 | `related` | `source`: the exact note identifier; `related`: ranked `{path,score,shared_tags,outgoing,incoming}` suggestions |
 | `validate` | `diagnostics` for one note or all notes; an empty array is valid |
+| `new` | `path`: the new note's workspace-relative path (also printed in human mode) |
 | `tui` | Interactive read-only document list, graph and plain Markdown preview; no machine output mode |
 
 `list`, `search`, `grep`, `graph` and `tui` accept `--tag-all TAG`, `--tag-any TAG`, and `--exclude-tag TAG`.
@@ -168,6 +170,35 @@ the current buffer is modified. No server is discovered automatically.
 
 Backlinks and duplicate detection are not public CLI commands in this slice.
 
+## Creating from a template
+
+`igneous --workspace notes new meeting "Team notes.md"` creates a new note from
+the exact name `meeting` in the [shared configuration](workspace.md#shared-configuration).
+Both arguments are required, with no defaults. Use `new TEMPLATE -- PATH`
+when the path starts with `-`. The decoded YAML string is written as UTF-8
+without interpolation or frontmatter processing; run `validate PATH` separately.
+
+`PATH` uses `/` separators, has a case-insensitive `.md` extension and must have
+an existing parent under the selected workspace. Empty, `.` and `..` path
+components, control characters, Windows-reserved filename characters and
+device names, and trailing dots or spaces in components are invalid.
+Reserved `.git` and `.igneous` components and configured exclusions are
+rejected. Creation checks for case variants of exclusions conservatively,
+including on case-sensitive volumes, and checks existing directory aliases
+by filesystem identity. Directory symlinks and Windows directory reparse
+points are not traversed. Unknown templates and invalid paths return `usage`
+(exit 2); missing parents, name conflicts and filesystem failures return `io`
+(exit 3).
+
+Creation reserves the destination exclusively, then writes and syncs the
+template through the new file's handle. No existing destination, including a
+dangling symlink, is replaced. Readers can see the note before the write
+finishes. A write or sync failure returns an error; failure or interruption
+can leave an empty, partial or complete file at the destination. Igneous
+leaves it in place because deleting by name could remove a concurrent
+replacement. Inspect the file before deciding whether to retry with a
+different name. Creation does not scan or refresh the workspace.
+
 ## Machine output v1
 
 A native path that cannot round-trip to a Unicode string has no v1 document
@@ -176,7 +207,7 @@ paths. Workspace validation reports a warning (`unrepresentable_path`) on its
 nearest representable parent, using `.` for the root. Never emit a lossy filename
 as a document path; an explicit unrepresentable path argument is a usage error.
 
-Default output is human-readable. With `--json`, every noninteractive command emits one UTF-8 JSON object plus LF on stdout, even on error. No color, prompts or logs on stdout. `schema_version` is integer `1`; consumers reject unsupported versions and tolerate additive fields. `ok:true` carries `data`; `ok:false` carries `error:{code,message,details?}`. `details` is an optional object. Error codes and exit statuses are stable; prose is not. No command above modifies source notes.
+Default output is human-readable. With `--json`, every noninteractive command emits one UTF-8 JSON object plus LF on stdout, even on error. No color, prompts or logs on stdout. `schema_version` is integer `1`; consumers reject unsupported versions and tolerate additive fields. `ok:true` carries `data`; `ok:false` carries `error:{code,message,details?}`. `details` is an optional object. Error codes and exit statuses are stable; prose is not. Only `new` creates a source note; existing notes are never modified.
 
 Example invocation: `igneous --workspace "/my notes" --json list --tag-all systems`. Possible response:
 
@@ -189,7 +220,7 @@ Example invocation: `igneous --workspace "/my notes" --json list --tag-all syste
 | 0 | Success | — |
 | 1 | Unexpected internal failure | `internal` |
 | 2 | Invalid command, option or argument | `usage` |
-| 3 | Missing/inaccessible workspace or requested document; read failed | `io` |
+| 3 | Missing/inaccessible workspace, configuration or requested document; read or creation failed | `io` |
 | 4 | Validation errors or failed doctor check | `invalid_document` / `failed_check` |
 
 For exit 4 the diagnostics or checks array is in `error.details` under its

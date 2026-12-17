@@ -29,6 +29,7 @@ RUST_TESTS = {
     "B06": ("watch",),
     "B07": ("cli",),
     "B08": ("labels",),
+    "B09": ("cli",),
     "B10": ("metadata_sort",),
     "C01": ("graph",),
     "C04": ("graph",),
@@ -264,8 +265,9 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "picker_reuses", env=env)
                 return
             targets = [arg for name in RUST_TESTS[feature] for arg in ("--test", name)]
-            package = "igneous" if feature in ("B07", "F01", "G04", "G06") else "igneous-core"
-            case = ["same_relative_note_stays_isolated"] if feature == "B07" else []
+            package = "igneous" if feature in ("B07", "B09", "F01", "G04", "G06") else "igneous-core"
+            test_filter = {"B07": "same_relative_note_stays_isolated", "B09": "templates_"}.get(feature)
+            case = [test_filter] if test_filter else []
             check("cargo", "test", "--offline", "--locked", "-p", package, *targets, *case, env=env)
             if feature == "B01":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "workspace::", env=env)

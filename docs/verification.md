@@ -16,7 +16,7 @@ using the same Cargo home as the verifier.
 | `infra` | Verify invocation outside the repository, invalid arguments and failure handling for missing programs (injected independently of the host search path). |
 | `contracts` | Checks on the documented wire transcript, cancellation/error envelopes, proposed CLI grammar and machine-output example. No product executable is required. |
 | `nvim` | Version check and headless scratch-buffer test using the bundled Markdown Tree-sitter parser, inline virtual text, extmark inspection and namespace cleanup. Checks that source text survives. |
-| `rust [FEATURE_ID]` | Check the toolchain and run Cargo fmt, check, Clippy and tests for the shared Rust workspace. Select `B01`–`B07` for workspace behavior, `B08` for nested labels, `C01`, `C04` or `C08` for the shared graph, `C05` or `C06` for links, `C09` for related notes, `D01`–`D04` for fuzzy, full-text, label and metadata search through core and CLI, `D05`–`D07` for document and heading completion and cursor link resolution through core and protocol, `F01` or `G04` for CLI contracts and skill coverage, or `G06` for shared configuration. Cargo dependency resolution is offline and locked. |
+| `rust [FEATURE_ID]` | Check the toolchain and run Cargo fmt, check, Clippy and tests for the shared Rust workspace. Select `B01`–`B07` for workspace behavior, `B08` for nested labels, `B09` for explicit CLI template creation, `C01`, `C04` or `C08` for the shared graph, `C05` or `C06` for links, `C09` for related notes, `D01`–`D04` for fuzzy, full-text, label and metadata search through core and CLI, `D05`–`D07` for document and heading completion and cursor link resolution through core and protocol, `F01` or `G04` for CLI contracts and skill coverage, or `G06` for shared configuration. Cargo dependency resolution is offline and locked. |
 | `backend [B07]` | Build the pinned private backend and exercise lazy, asynchronous Neovim refresh, live index updates, shared workspace configuration (G06), failure and teardown. Use `backend B07` to isolate workspace switching, old graph roots and worker shutdown. The Rust suite separately tests the wire protocol. |
 | `parity` | Compare the shared core, public CLI and private backend against one fixture before and after an atomic save. Covers a Unicode path, malformed metadata, Unix symlink containment, and graph filters with exact parent, descendant and overlapping labels (B08). |
 | `tags` | Build the `igneous` executable and exercise Neovim tag editing, undo, byte preservation, malformed input and stale-write rejection. |
@@ -29,6 +29,11 @@ using the same Cargo home as the verifier.
 | `editor [FEATURE_ID]` | Run the isolated Phase 1 headless editor tests; choose `G01`, `A01`, `A02`, or `G03` to run one feature. |
 | `lua` | Run StyLua, Luacheck and LuaLS against the editor code and test fixtures, using the pinned Neovim 0.10.0 definitions in both lanes. |
 | `owner [PROFILE]` | Run the pinned owner-plugin compatibility fixtures. Set `IGNEOUS_OWNER_REPOS` to an absolute directory containing the Git repositories named by `tests/phase1/owner-pins.json`. Profiles are `navigation`, `editing`, `presentation`, `combined`, and `picker`. The picker profile checks native/Telescope selection in both load orders. Telescope needs ripgrep on `PATH` for the navigation profile. This selector is separate from `all`. |
+
+The B09 CLI tests cover case variants and filesystem directory aliases where
+the test volume supports them, concurrent creates, and symlink rejection. On
+Unix they also force a short write with a process file-size limit and verify
+that creation reports an I/O failure while leaving the partial note untouched.
 
 **Windows console smoke test:** In a disposable workspace, create two Markdown
 notes with a relative link. Run `igneous tui --no-color` from Windows Terminal

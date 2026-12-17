@@ -1,14 +1,16 @@
-//! Read-only workspace discovery and explicit vault initialization.
+//! Read-only workspace discovery and explicit workspace writes.
 
 #[cfg(not(target_os = "macos"))]
 use cap_fs_ext::DirExt;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::{ambient_authority, fs::Dir};
+use std::collections::BTreeMap;
 use std::io;
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 
 mod config;
+mod templates;
 
 /// An empty directory at the vault root is sufficient to mark the vault.
 pub const VAULT_MARKER: &str = ".igneous";
@@ -23,6 +25,7 @@ pub(crate) struct Discovery {
 pub struct Workspace {
     root: PathBuf,
     exclusions: Vec<PathBuf>,
+    templates: BTreeMap<String, String>,
 }
 
 impl Workspace {
@@ -32,6 +35,7 @@ impl Workspace {
         let config = config::Config::load()?;
         let mut workspace = Self::resolve(start, explicit, config.root.as_deref())?;
         workspace.exclusions = config.exclusions;
+        workspace.templates = config.templates;
         Ok(workspace)
     }
 
@@ -57,6 +61,7 @@ impl Workspace {
             return Ok(Self {
                 root: canonical_directory(&start.join(root))?,
                 exclusions: Vec::new(),
+                templates: BTreeMap::new(),
             });
         }
 
@@ -66,12 +71,14 @@ impl Workspace {
                 return Ok(Self {
                     root: ancestor.to_owned(),
                     exclusions: Vec::new(),
+                    templates: BTreeMap::new(),
                 });
             }
         }
         Ok(Self {
             root: start,
             exclusions: Vec::new(),
+            templates: BTreeMap::new(),
         })
     }
 
