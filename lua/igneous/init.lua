@@ -379,11 +379,11 @@ function M.pick(kind, query, present, sort)
             request(workspace, { kind = "documents", tag = item.tag, sort = sort })
             return
           end
-          with_workspace_note(workspace, item.path, current, function(filename)
-            if split_note(filename, layout) and item.line and config == options then
+          with_workspace_note(workspace, item.path, current, function(filename, unchanged)
+            if split_note(filename, layout) and item.line and config == options and unchanged() then
               local opened = api.nvim_get_current_buf()
               if
-                vim.fs.normalize(api.nvim_buf_get_name(opened), { expand_env = false }) == filename
+                require("igneous.file").buffer_has_path(opened, filename)
                 and item.line <= api.nvim_buf_line_count(opened)
                 and api.nvim_buf_get_lines(opened, item.line - 1, item.line, true)[1] == item.text
               then

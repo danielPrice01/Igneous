@@ -33,6 +33,10 @@ one-hop neighbors.
 Use `:IgneousGraphOpen` on a graph note or link row to open the note.
 Set `graph_open_on_enter = true` to also bind Enter in new graph buffers
 when it is unmapped. Close the note split to return to the graph.
+Use `:IgneousPick` to select documents, grep matches, labels, backlinks or
+related notes with the native picker or optional Telescope extension.
+`:IgneousFollowLink` opens a linked note or heading; `:IgneousCompleteLink`
+offers opt-in Insert-mode completion for link destinations and headings.
 
 For standalone browsing, run `igneous --workspace notes tui`. Press Tab for
 the graph, Enter to preview a note, Esc to return and q to quit.
@@ -45,6 +49,6 @@ tool versions, individual selectors and CI matrix.
 - [Architecture](docs/architecture.md), [workspace contract](docs/workspace.md), [backend protocol](docs/backend-protocol.md),
   [CLI contract](docs/cli-contract.md), [links](docs/links.md) and [note format](docs/metadata.md)
 - [Implementation plan](docs/implementation-plan.md), [feature status and ownership](docs/features.md)
-  and [Phase 0](docs/phase-0.md) / [Phase 1 evidence](docs/phase-1.md)
+  and [Phase 0](docs/phase-0.md) / [Phase 1](docs/phase-1.md) / [Phase 4 evidence](docs/phase-4.md)
 - [Editor and terminal compatibility](docs/compatibility.md)
 - [Working with notes and the CLI](.opencode/skills/knowledge-management/SKILL.md)

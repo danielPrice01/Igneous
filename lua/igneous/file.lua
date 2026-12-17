@@ -3,6 +3,15 @@
 local uv = vim.uv
 local M = {}
 
+function M.buffer_has_path(buf, canonical)
+  if not vim.api.nvim_buf_is_valid(buf) then
+    return false
+  end
+  local name = vim.api.nvim_buf_get_name(buf)
+  local resolved = name ~= "" and uv.fs_realpath(name)
+  return resolved and vim.fs.normalize(resolved, { expand_env = false }) == canonical
+end
+
 function M.same_file(first, current)
   return current
     and current.type == "file"

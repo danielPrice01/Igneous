@@ -3,6 +3,7 @@ vim.opt.runtimepath:prepend(repository)
 local backend = require("igneous.backend")
 local uv = vim.uv --[[@as table]]
 local root = vim.fn.getcwd()
+local canonical_root = vim.fs.normalize(assert(uv.fs_realpath(root)), { expand_env = false })
 local done = {}
 local background_errors = {}
 
@@ -39,7 +40,7 @@ end
 refresh(executable)
 assert(wait_for_done(1).documents == 0)
 assert(status_when(function(status)
-  return status.root == root and status.documents == 0 and not status.stale
+  return status.root == canonical_root and status.documents == 0 and not status.stale
 end).revision == 1)
 
 local note, temporary = root .. "/initial.md", root .. "/save.tmp"

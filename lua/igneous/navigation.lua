@@ -105,8 +105,7 @@ local function open_note(win, filename, target, request, source_stat, target_sta
     return
   end
   local function same_name()
-    return api.nvim_buf_is_valid(buf)
-      and vim.fs.normalize(api.nvim_buf_get_name(buf), { expand_env = false }) == filename
+    return file.buffer_has_path(buf, filename)
   end
   if not request.still_selected() or not same_name() or not still_matches_disk() then
     return
