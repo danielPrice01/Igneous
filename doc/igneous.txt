@@ -1,0 +1,239 @@
+*igneous.txt*                  Igneous editor integration
+
+==============================================================================
+SETUP                                                          *igneous-setup*
+
+Igneous requires Neovim 0.10 or newer. Place it on 'runtimepath' with your
+plugin manager or as a native package. It uses the `markdown` and
+`markdown_inline` Tree-sitter parsers.
+
+The help index is included. Use `:help igneous.txt` after installing Igneous
+or adding it directly to 'runtimepath'.
+
+The runtime plugin registers commands and autocommands. By default,
+presentation loads when an eligible buffer is encountered. Eligibility
+requires an ordinary buffer (empty 'buftype') with a configured 'filetype'.
+There are no default mappings. Rendering works without a backend.
+
+Igneous styles list and quote markers in place, leaving those cells available
+to native conceal and to another plugin's virtual text.
+
+Igneous leaves buffers above 2,000 lines or 64 KiB of buffer text in source
+view to keep synchronous rendering work bounded. If the Markdown parser is
+missing, the buffer stays in source view; if only `markdown_inline` is
+missing, block decorations still work.
+
+Configuration is optional. To apply the defaults explicitly: >lua
+    require("igneous").setup({
+      enabled = true,
+      filetypes = { "markdown" },
+      render_math = false,
+      render_tables = false,
+      render_code = false,
+      backend = "igneous-backend",
+      cli = "igneous",
+      graph_colors = true,
+      graph_open_on_enter = false,
+    })
+<
+`enabled` is a boolean. Set it to `false` to disable rendering everywhere.
+`filetypes` is a list of exact filetype names. An empty list matches no
+buffers. Add a filetype only if its contents can be parsed as Markdown.
+`render_math`, `render_tables`, and `render_code` independently opt into
+the displays below.
+`backend` is the executable name on $PATH, a path to the executable, or
+`false` to disable workspace refresh and graphs. It does not affect rendering.
+`cli` is the executable name or path used for tag editing, or `false`
+to disable it. It does not affect rendering or workspace refresh.
+`graph_colors` controls label coloring in graph splits.
+
+`setup()` can be called before or after the runtime plugin loads. Subsequent
+calls replace the previous configuration, using defaults for omitted options.
+Invalid options raise an error before changing the active configuration.
+
+Math, tables, and code colors are display-only additions in Normal mode. :IgneousToggle
+hides them along with other Igneous decorations in that buffer.
+
+With `render_math = true`, Tree-sitter recognizes `$...$` and `$$...$$`
+(including multiline display math). Igneous accents the TeX and previews a
+small set of symbols such as `\alpha`, `\times`, and `\infty` at the end of
+the line. Unrecognized commands, grouped expressions, and expressions with
+interleaved Markdown container prefixes (such as multiline block quotes)
+remain as readable TeX. The preview needs no LaTeX installation; it does
+not interpret TeX.
+
+With `render_tables = true`, Igneous pads Markdown pipe tables with display
+spaces, honoring delimiter alignment markers and Unicode screen widths.
+Escaped pipes remain cell text. Short rows keep their existing cells and
+surplus cells are not padded. Tables with tabs, control characters, over
+32 columns, or over 240 aligned screen cells are left alone. Each buffer
+has a budget of 1,024 cell slots (rows times delimiter columns); a table
+that does not fit the remaining budget stays unpadded. Padding is recalculated
+when 'ambiwidth' or 'emoji' changes. Other display effects such as conceal
+and wrapping can change the result in narrow splits.
+
+With `render_code = true`, Igneous colors fenced code using Neovim's
+Markdown injections and the installed language's Tree-sitter highlight
+queries. Unknown languages, missing queries and unclosed fences retain the
+usual raw-code style. If Neovim's native Tree-sitter highlighter is active
+in the buffer, Igneous leaves the fenced-language colors to it. Native
+highlighting keeps working when Igneous rendering is hidden or disabled.
+
+HEADING FOLDS                                                 *igneous-folds*
+
+To use Markdown heading folds, explicitly select Igneous in the desired
+Markdown window, or put these settings in your own Markdown ftplugin: >lua
+    vim.opt_local.foldexpr = "v:lua.require'igneous'.foldexpr()"
+    vim.opt_local.foldmethod = "expr"
+<
+Igneous returns fold levels for ATX and Setext headings, nesting each
+subheading under the nearest shallower heading. Fenced examples, block
+quotes, and list contents do not start folds. If the Markdown parser is
+unavailable or the file exceeds the rendering limits, there are no heading
+folds.
+
+Neovim manages fold state per window. Use the usual |zc|, |zo| and |za|
+keys and 'foldlevel' settings. Use |zi| to turn fold display off or restore
+your preferred 'foldmethod' and 'foldexpr' to stop using Igneous folds.
+Selecting the expression replaces the fold method in that window only.
+Igneous never installs folding options or mappings; rendering toggles,
+`setup()` and `teardown()` leave your folding configuration alone.
+
+==============================================================================
+COMMANDS                                                    *igneous-commands*
+
+                                                               *:IgneousToggle*
+:IgneousToggle          Toggle rendering for the current eligible buffer.
+                        The setting lasts until that buffer is detached.
+
+                                                               *:IgneousRefresh*
+:IgneousRefresh [DIR]   Scan the selected workspace and report its note count.
+                        Without DIR use the shared workspace configuration,
+                        then the nearest vault or current working directory.
+                        Set IGNEOUS_CONFIG to the absolute path of a shared
+                        YAML file (optional workspace and exclude keys).
+                        Starts the optional live index on demand. Later
+                        calls refresh it immediately. Does not write notes.
+                        Backend requests time out after ten seconds.
+
+                                                                  *:IgneousTags*
+:IgneousTags JSON_ARRAY Replace the canonical tags of the current note. For
+                        example: `:IgneousTags ["systems/io", "to read"]`.
+                        `[]` clears the tags. The edit is one undo step;
+                        use `:write` to save it. Requires a saved, unchanged
+                        regular UTF-8 note (LF/CRLF, up to 8 MiB).
+                        Unsafe edits, including replacements that would
+                        remove comments, are refused.
+
+                                                                 *:IgneousGraph*
+:IgneousGraph [MODE] [FILTERS_JSON]
+                        Refresh the selected default workspace and open
+                        its graph in a read-only split below the current
+                        window. MODE is `unicode` (default) or `ascii`.
+                        All indexed notes appear, including isolated notes.
+                        Arrows point from a note to its resolved targets.
+                        Requires a graph-capable backend. Close the split
+                        with `:close`.
+                        With a backend that supports graph labels, each
+                        labeled note uses its first tag in bytewise UTF-8
+                        order. The legend uses the same colorscheme groups
+                        as the notes; different labels can share a color.
+                        Set `graph_colors = false` to keep labels and the
+                        legend without coloring. If the labels exceed the
+                        backend reply limit, the graph opens without them.
+                        Optional JSON filters combine `all` (require every),
+                        `any` (require at least one if supplied), and
+                        `exclude` (reject every matching note). Edges remain
+                        only when both endpoints match. Omit filters to clear.
+                        Example: >
+                          :IgneousGraph ascii {"all":["systems"],"exclude":["archived"]}
+<
+
+                                                             *:IgneousLocalGraph*
+:IgneousLocalGraph [MODE] [FILTERS_JSON]
+                        Open the current indexed note and its one-hop
+                        incoming and outgoing neighbors in a graph split.
+                        From a graph split, place the cursor on a note or
+                        link row to center on that note in the same workspace.
+                        Uses the same modes and filters as `:IgneousGraph`.
+                        Edges among neighbors are included. The center must
+                        pass the filters. Requires local graph support in
+                        the backend. Close with `:close`.
+
+                                                             *:IgneousGraphOpen*
+:IgneousGraphOpen       Open the selected note from a graph note or link row
+                        in a new split. Close the note split with `:close`
+                        to return to the graph and its cursor.
+                        `graph_open_on_enter = true` binds <Enter> in new
+                        graph buffers unless it is already mapped in Normal
+                        mode. Leave this off to let later mappings take effect.
+                        The note and workspace are checked before the native
+                        open. An external replacement between the last check
+                        and Neovim's file open is still possible.
+
+                                                            *:IgneousFollowLink*
+:IgneousFollowLink      Follow the Markdown or supported wiki link under the
+                        cursor in the current window. Use a saved UTF-8
+                        Markdown note with LF or CRLF in the selected workspace.
+                        Use `:IgneousRefresh` first if another workspace is
+                        being watched.
+                        The backend resolves local notes and heading anchors.
+                        Ambiguous links and external destinations do not open.
+                        If the source text or heading target is out of date
+                        or modified in Neovim, save or reload before trying
+                        again. The texts must fit within the backend's 1 MiB
+                        reply limit. As with a native file open, an external
+                        edit can race the last filesystem check. No default
+                        mapping is installed.
+
+                                                          *:IgneousCompleteLink*
+:IgneousCompleteLink    In Insert mode, open the native completion menu after
+                        `[[` or after a Markdown link's `[text](`. Type a
+                        partial title or path first to narrow the results.
+                        The source file must already exist in the current
+                        workspace; unsaved edits to its text are allowed.
+                        Requires the Markdown and Markdown inline parsers.
+                        Completion skips code examples and buffers above
+                        2,000 lines or 64 KiB.
+                        Suggestions insert only the destination. Complete
+                        the closing syntax yourself, or keep existing
+                        closing syntax. After `#`, complete heading IDs
+                        from the saved target note; `[text](#` and `[[#`
+                        complete headings from the saved source.
+                        Existing completion functions and menus are kept.
+                        There is no default mapping. To opt in: >lua
+                          vim.keymap.set("i", "<F8>", "<Cmd>IgneousCompleteLink<CR>")
+<
+
+                                                                  *:IgneousPick*
+:IgneousPick KIND [QUERY]
+                        Select from workspace results using |vim.ui.select()|.
+                        KIND is documents, grep, labels, backlinks or related.
+                        Documents optionally takes a fuzzy title/path query.
+                        Grep finds literal, case-sensitive lines and prompts
+                        for text when omitted. Labels browses exact tags;
+                        selecting a tag opens its matching documents.
+                        Backlinks and related use the current saved note;
+                        related results show their scoring evidence.
+                        Selected notes open in a split. No mappings are set.
+                        With Telescope installed, load the optional extension:
+                          require("telescope").load_extension("igneous")
+                        Then use `:Telescope igneous documents` (or another KIND).
+                        The Lua exports accept `query` for documents and grep.
+                        Set `picker_sort = { key = "year", descending = true }`
+                        in setup to order document results by an exact
+                        top-level metadata key. The Telescope Lua exports
+                        `documents` and `labels` can override it via `sort`.
+
+:checkhealth igneous    Report version, parser availability, lifecycle status
+                        and recent errors. Does not start rendering.
+
+==============================================================================
+TEARDOWN                                                    *igneous-teardown*
+
+To remove the commands, autocmds and presentation and stop a refresh: >lua
+    require("igneous").teardown()
+<
+To re-enable the lifecycle, call `require("igneous").setup()` again.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

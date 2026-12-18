@@ -1,0 +1,98 @@
+name: Verify
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.os }} / ${{ matrix.tools.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        tools:
+          - name: minimum
+            nvim: '0.10.0'
+            rust: '1.85.0'
+            windows_nvim_sha256: e32390f8ed607c9a3749c2faba68e1dd9ecc6fa9a7cae544e4dadd810766d064
+          - name: current
+            nvim: '0.12.4'
+            rust: '1.100.1'
+            windows_nvim_sha256: 9fc3572829ffd13debb6e32555da2c8cc02555568260a9fc4cf1f65bbcca319c
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13.9'
+      - uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1.6.1
+        if: runner.os != 'Windows'
+        with:
+          neovim: true
+          version: v${{ matrix.tools.nvim }}
+      - name: Install pinned Neovim on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          NVIM_VERSION: ${{ matrix.tools.nvim }}
+          NVIM_SHA256: ${{ matrix.tools.windows_nvim_sha256 }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
+          $url = "https://github.com/neovim/neovim/releases/download/v$env:NVIM_VERSION/nvim-win64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $env:NVIM_SHA256) {
+            throw 'Neovim archive checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          Join-Path $env:RUNNER_TEMP 'nvim-win64/bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - run: rustup toolchain install ${{ matrix.tools.rust }} --profile minimal --component rustfmt --component clippy
+      - run: cargo fetch --locked
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.tools.rust }}
+      - name: Provision pinned Lua tools
+        run: python .github/setup_lua.py
+      - run: python scripts/verify.py
+        env:
+          PYTHONIOENCODING: 'utf-8'
+          VERIFY_NVIM: ${{ matrix.tools.nvim }}
+          VERIFY_RUST: ${{ matrix.tools.rust }}
+          RUSTUP_TOOLCHAIN: ${{ matrix.tools.rust }}
+          CARGO_NET_OFFLINE: 'true'
+      - name: Verify pinned owner plugins (macOS current)
+        if: runner.os == 'macOS' && matrix.tools.name == 'current'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.tools.rust }}
+        run: |
+          export IGNEOUS_OWNER_REPOS="$RUNNER_TEMP/owner-repositories"
+          rg_archive="$RUNNER_TEMP/ripgrep-15.1.0-aarch64-apple-darwin.tar.gz"
+          curl --fail --silent --show-error --location \
+            https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-aarch64-apple-darwin.tar.gz \
+            --output "$rg_archive"
+          printf '%s  %s\n' '378e973289176ca0c6054054ee7f631a065874a352bf43f0fa60ef079b6ba715' \
+            "$rg_archive" | shasum -a 256 --check
+          tar -xzf "$rg_archive" -C "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/ripgrep-15.1.0-aarch64-apple-darwin:$PATH"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          root = Path(os.environ["IGNEOUS_OWNER_REPOS"])
+          root.mkdir()
+          for name, (repository, revision) in json.loads(
+              Path("tests/phase1/owner-pins.json").read_text(encoding="utf-8")
+          ).items():
+              checkout = root / name
+              subprocess.run(["git", "init", "-q", checkout], check=True)
+              subprocess.run(
+                  ["git", "-C", checkout, "fetch", "--quiet", "--depth=1",
+                   f"https://github.com/{repository}.git", revision],
+                  check=True, timeout=60,
+              )
+          PY
+          python scripts/verify.py owner

@@ -1,0 +1,14 @@
+:IgneousCompleteLink	igneous.txt	/*:IgneousCompleteLink*
+:IgneousFollowLink	igneous.txt	/*:IgneousFollowLink*
+:IgneousGraph	igneous.txt	/*:IgneousGraph*
+:IgneousGraphOpen	igneous.txt	/*:IgneousGraphOpen*
+:IgneousLocalGraph	igneous.txt	/*:IgneousLocalGraph*
+:IgneousPick	igneous.txt	/*:IgneousPick*
+:IgneousRefresh	igneous.txt	/*:IgneousRefresh*
+:IgneousTags	igneous.txt	/*:IgneousTags*
+:IgneousToggle	igneous.txt	/*:IgneousToggle*
+igneous-commands	igneous.txt	/*igneous-commands*
+igneous-folds	igneous.txt	/*igneous-folds*
+igneous-setup	igneous.txt	/*igneous-setup*
+igneous-teardown	igneous.txt	/*igneous-teardown*
+igneous.txt	igneous.txt	/*igneous.txt*
