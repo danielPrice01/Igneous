@@ -58,8 +58,7 @@ changing `'emoji'` in either direction realigns tables on both Neovim versions.
 - `python3 -B scripts/verify.py owner` passed with the pinned fixtures
   on the current macOS lane.
 - `cargo check --offline --locked --workspace --all-targets` passed with
-  Rust 1.85.0 for Linux GNU and Windows MSVC x86-64. Hosted Linux and
-  Windows execution for Phase 5 is still pending.
+  Rust 1.85.0 for Linux GNU and Windows MSVC x86-64.
 
 The [first hosted matrix](https://github.com/danielPrice01/Igneous/actions/runs/50207628446)
 passed macOS current and Ubuntu minimum. The other four jobs timed out
@@ -67,6 +66,12 @@ in the attached table fixture before reaching its budget assertions.
 The fixture now exercises one row above the same cell limit and verifies
 that the later small table still aligns; a separate case checks the exact
 limit. The renderer is unchanged.
+
+The verified candidate, `1cbd99ae23199037f2bbcb8d6006f2d4870dbeaa`,
+passed [all six hosted jobs](https://github.com/danielPrice01/Igneous/actions/runs/50208774278)
+on `phase-5-rendering`: minimum and current toolchains on Ubuntu 24.04,
+macOS 15 and Windows Server 2025. The pinned owner-plugin checks passed on
+macOS current. The separate Windows interactive TUI smoke test was not run.
 
 ## Independent Phase 5 skill verification
 
