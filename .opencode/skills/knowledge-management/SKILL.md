@@ -253,7 +253,8 @@ available, and set `status` if the workspace has chosen one. Then run
 
 These are argument vectors for a fixture with `notes/papers/example.md` tagged
 `systems`, with year `2024`, status `unread`, and author `Ada Lovelace`. The
-`new` example requires `IGNEOUS_CONFIG` to point to the sample YAML above.
+`new` example requires `IGNEOUS_CONFIG` to point to the YAML with the
+[`meeting` template](#templates).
 Pass each row as separate arguments, or quote the equivalent paths
 when using a shell.
 
@@ -317,12 +318,28 @@ Setup is optional. This Lua configuration explicitly applies the defaults:
 require("igneous").setup({
   enabled = true,
   filetypes = { "markdown" },
+  render_math = false,
+  render_tables = false,
+  render_code = false,
   backend = "igneous-backend",
   cli = "igneous",
   graph_colors = true,
   graph_open_on_enter = false,
 })
 ```
+
+Set `render_math`, `render_tables`, or `render_code` to `true` to opt into
+Normal-mode math previews, pipe-table alignment, or fenced-code coloring,
+respectively. Math preserves readable TeX when it cannot preview a symbol
+and never runs LaTeX. Alignment adds display spaces without editing table
+source. Fenced-code colors require the language's installed Tree-sitter
+parser and queries; when Neovim is already providing the colors, Igneous
+leaves that highlighting in place. See `:help igneous-setup` for display
+limits and fallbacks.
+
+Heading folds are also opt-in. See `:help igneous-folds` to select the
+heading expression in a particular Markdown window. Neovim owns the fold
+state and usual fold commands; Igneous does not set fold options or mappings.
 
 With a backend that supports graph labels, the graph split displays the
 first tag in bytewise UTF-8 order beside each labeled note and includes a

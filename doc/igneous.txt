@@ -27,6 +27,9 @@ Configuration is optional. To apply the defaults explicitly: >lua
     require("igneous").setup({
       enabled = true,
       filetypes = { "markdown" },
+      render_math = false,
+      render_tables = false,
+      render_code = false,
       backend = "igneous-backend",
       cli = "igneous",
       graph_colors = true,
@@ -36,6 +39,8 @@ Configuration is optional. To apply the defaults explicitly: >lua
 `enabled` is a boolean. Set it to `false` to disable rendering everywhere.
 `filetypes` is a list of exact filetype names. An empty list matches no
 buffers. Add a filetype only if its contents can be parsed as Markdown.
+`render_math`, `render_tables`, and `render_code` independently opt into
+the displays below.
 `backend` is the executable name on $PATH, a path to the executable, or
 `false` to disable workspace refresh and graphs. It does not affect rendering.
 `cli` is the executable name or path used for tag editing, or `false`
@@ -45,6 +50,54 @@ to disable it. It does not affect rendering or workspace refresh.
 `setup()` can be called before or after the runtime plugin loads. Subsequent
 calls replace the previous configuration, using defaults for omitted options.
 Invalid options raise an error before changing the active configuration.
+
+Math, tables, and code colors are display-only additions in Normal mode. :IgneousToggle
+hides them along with other Igneous decorations in that buffer.
+
+With `render_math = true`, Tree-sitter recognizes `$...$` and `$$...$$`
+(including multiline display math). Igneous accents the TeX and previews a
+small set of symbols such as `\alpha`, `\times`, and `\infty` at the end of
+the line. Unrecognized commands, grouped expressions, and expressions with
+interleaved Markdown container prefixes (such as multiline block quotes)
+remain as readable TeX. The preview needs no LaTeX installation; it does
+not interpret TeX.
+
+With `render_tables = true`, Igneous pads Markdown pipe tables with display
+spaces, honoring delimiter alignment markers and Unicode screen widths.
+Escaped pipes remain cell text. Short rows keep their existing cells and
+surplus cells are not padded. Tables with tabs, control characters, over
+32 columns, or over 240 aligned screen cells are left alone. Each buffer
+has a budget of 1,024 cell slots (rows times delimiter columns); a table
+that does not fit the remaining budget stays unpadded. Padding is recalculated
+when 'ambiwidth' or 'emoji' changes. Other display effects such as conceal
+and wrapping can change the result in narrow splits.
+
+With `render_code = true`, Igneous colors fenced code using Neovim's
+Markdown injections and the installed language's Tree-sitter highlight
+queries. Unknown languages, missing queries and unclosed fences retain the
+usual raw-code style. If Neovim's native Tree-sitter highlighter is active
+in the buffer, Igneous leaves the fenced-language colors to it. Native
+highlighting keeps working when Igneous rendering is hidden or disabled.
+
+HEADING FOLDS                                                 *igneous-folds*
+
+To use Markdown heading folds, explicitly select Igneous in the desired
+Markdown window, or put these settings in your own Markdown ftplugin: >lua
+    vim.opt_local.foldexpr = "v:lua.require'igneous'.foldexpr()"
+    vim.opt_local.foldmethod = "expr"
+<
+Igneous returns fold levels for ATX and Setext headings, nesting each
+subheading under the nearest shallower heading. Fenced examples, block
+quotes, and list contents do not start folds. If the Markdown parser is
+unavailable or the file exceeds the rendering limits, there are no heading
+folds.
+
+Neovim manages fold state per window. Use the usual |zc|, |zo| and |za|
+keys and 'foldlevel' settings. Use |zi| to turn fold display off or restore
+your preferred 'foldmethod' and 'foldexpr' to stop using Igneous folds.
+Selecting the expression replaces the fold method in that window only.
+Igneous never installs folding options or mappings; rendering toggles,
+`setup()` and `teardown()` leave your folding configuration alone.
 
 ==============================================================================
 COMMANDS                                                    *igneous-commands*

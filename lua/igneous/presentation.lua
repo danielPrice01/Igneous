@@ -3,6 +3,12 @@ local M = {}
 local redraw_namespace = api.nvim_create_namespace("igneous.presentation")
 local session
 
+local function native_code(current, buf)
+  -- Neovim's runtime syntax and matchit use this flag on both supported
+  -- versions. Read it without touching the buffer parser or its highlighter.
+  return current.options and current.options.render_code and vim.b[buf].ts_highlight == true or false
+end
+
 local function clear(current, buf)
   if current.painted[buf] == nil then
     return
@@ -38,9 +44,11 @@ local function refresh(current)
   for buf in pairs(visible) do
     if current.attached[buf] and api.nvim_buf_is_loaded(buf) then
       local tick = api.nvim_buf_get_changedtick(buf)
-      if current.painted[buf] ~= tick then
-        current.painted[buf] = tick
-        local ok, err = pcall(current.render.paint, buf)
+      local native = native_code(current, buf)
+      local painted = current.painted[buf]
+      if not painted or painted.tick ~= tick or painted.native ~= native then
+        current.painted[buf] = { tick = tick, native = native }
+        local ok, err = pcall(current.render.paint, buf, current.options)
         if not ok then
           clear(current, buf)
           if current.on_error then
@@ -65,13 +73,14 @@ local function queue_refresh(current)
   end)
 end
 
-local function start(on_error)
+local function start(on_error, options)
   local current = {
     attached = {},
     painted = {},
     pending = false,
     render = require("igneous.render"),
     on_error = on_error,
+    options = options,
     autocmds = {},
   }
 
@@ -80,12 +89,14 @@ local function start(on_error)
     current.autocmds[#current.autocmds + 1] = api.nvim_create_autocmd(events, opts)
   end
 
-  -- TextChanged does not cover API edits in an unfocused split. Drop that
-  -- buffer's stale highlights before drawing it and repaint outside redraw.
+  -- TextChanged does not cover API edits in an unfocused split, and native
+  -- highlighter start/stop has no event. Drop stale marks before drawing.
   api.nvim_set_decoration_provider(redraw_namespace, {
     on_win = function(_, _, buf)
-      local tick = current.painted[buf]
-      if tick and tick ~= api.nvim_buf_get_changedtick(buf) then
+      local painted = current.painted[buf]
+      if
+        painted and (painted.tick ~= api.nvim_buf_get_changedtick(buf) or painted.native ~= native_code(current, buf))
+      then
         clear(current, buf)
         queue_refresh(current)
       end
@@ -111,6 +122,15 @@ local function start(on_error)
   watch({ "TextChanged", "FileChangedShellPost" }, {
     callback = function(event)
       if current.attached[event.buf] then
+        queue_refresh(current)
+      end
+    end,
+  })
+  watch("OptionSet", {
+    pattern = { "ambiwidth", "emoji" },
+    callback = function()
+      if current.options and current.options.render_tables then
+        clear_all(current)
         queue_refresh(current)
       end
     end,
@@ -145,14 +165,25 @@ end
 ---Track an eligible buffer. Repeated calls preserve its toggle state.
 ---@param buf integer Buffer handle (0 for the current buffer).
 ---@param on_error? fun(err: any) Handler for paint failures in a new session.
-function M.attach(buf, on_error)
+---@param options? IgneousRenderOptions Initial presentation options.
+function M.attach(buf, on_error, options)
   buf = resolve(buf)
   if not api.nvim_buf_is_valid(buf) then
     return
   end
-  session = session or start(on_error)
+  session = session or start(on_error, options)
   if session.attached[buf] == nil then
     session.attached[buf] = true
+    queue_refresh(session)
+  end
+end
+
+---Repaint with new display options, retaining per-buffer toggle state.
+---@param options IgneousRenderOptions
+function M.configure(options)
+  if session then
+    session.options = options
+    clear_all(session)
     queue_refresh(session)
   end
 end

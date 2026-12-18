@@ -54,10 +54,14 @@ RUST_TESTS = {
     "G06": ("cli",),
 }
 EDITOR_TESTS = {
-    "G01": "lifecycle.lua",
-    "A01": "render.lua",
-    "A02": "presentation.lua",
-    "G03": "compatibility.lua",
+    "G01": "phase1/lifecycle.lua",
+    "A01": "phase1/render.lua",
+    "A02": "phase1/presentation.lua",
+    "G03": "phase1/compatibility.lua",
+    "A03": "phase5/math.lua",
+    "A04": "phase5/tables.lua",
+    "A05": "phase5/fenced_code.lua",
+    "A06": "phase5/heading_folds.lua",
 }
 
 
@@ -164,7 +168,7 @@ def run_owner(directory, profile):
 
 
 def check_lua(directory):
-    paths = ("lua", "plugin", "tests/probes/nvim.lua", "tests/phase1", "tests/phase2", "tests/phase3", "tests/phase4")
+    paths = ("lua", "plugin", "tests/probes/nvim.lua", "tests/phase1", "tests/phase2", "tests/phase3", "tests/phase4", "tests/phase5")
     runtime = Path(os.environ.get("IGNEOUS_NVIM_RUNTIME", ""))
     if not runtime.is_absolute() or not (runtime / "lua/vim/_meta/api.lua").is_file():
         raise ValueError("set IGNEOUS_NVIM_RUNTIME to the Neovim 0.10.0 runtime directory")
@@ -191,7 +195,7 @@ def run(selector, directory, feature):
         tests = [EDITOR_TESTS[feature]] if feature else list(EDITOR_TESTS.values())
         for test in tests:
             with tempfile.TemporaryDirectory(prefix="editor ", dir=directory) as fixture:
-                path = ROOT / "tests/phase1" / test
+                path = ROOT / "tests" / test
                 headless(path, Path(fixture))
                 if test == EDITOR_TESTS["G03"]:
                     headless(path, Path(fixture), "ui")

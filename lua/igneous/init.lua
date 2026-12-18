@@ -4,6 +4,9 @@ local M = {}
 local defaults = {
   enabled = true,
   filetypes = { "markdown" },
+  render_math = false,
+  render_tables = false,
+  render_code = false,
   backend = "igneous-backend",
   cli = "igneous",
   graph_colors = true,
@@ -49,6 +52,11 @@ local function validate(opts)
   local options = vim.tbl_extend("force", vim.deepcopy(defaults), vim.deepcopy(opts or {}))
   if type(options.enabled) ~= "boolean" then
     error("igneous.setup: enabled must be a boolean", 3)
+  end
+  for _, key in ipairs({ "render_math", "render_tables", "render_code" }) do
+    if type(options[key]) ~= "boolean" then
+      error("igneous.setup: " .. key .. " must be a boolean", 3)
+    end
   end
   if not vim.islist(options.filetypes) then
     error("igneous.setup: filetypes must be a list of nonempty strings", 3)
@@ -99,7 +107,7 @@ local function reconcile(buf)
   elseif not attached[buf] then
     local ok, err = pcall(function()
       presentation = presentation or require("igneous.presentation")
-      presentation.attach(buf, record_error)
+      presentation.attach(buf, record_error, config)
     end)
     if ok then
       attached[buf] = true
@@ -688,7 +696,7 @@ local function show_graph(request, local_graph)
   end
 end
 
----@class IgneousOptions
+---@class IgneousOptions: IgneousRenderOptions
 ---@field enabled? boolean
 ---@field filetypes? string[]
 ---@field backend? string|false
@@ -832,7 +840,19 @@ function M.setup(opts)
     -- An asynchronous preview was authorized against the previous configuration.
     tags.stop()
   end
+  local previous = config
   config, last_error = options, nil
+  if
+    presentation
+    and previous
+    and (
+      previous.render_math ~= options.render_math
+      or previous.render_tables ~= options.render_tables
+      or previous.render_code ~= options.render_code
+    )
+  then
+    presentation.configure(options)
+  end
   for buf in pairs(attached) do
     reconcile(buf)
   end
@@ -897,6 +917,12 @@ function M._bootstrap()
       record_error(err)
     end
   end
+end
+
+---Window-local Markdown heading fold expression; opt in with 'foldexpr'.
+---@return string|integer
+function M.foldexpr()
+  return require("igneous.heading_folds").foldexpr()
 end
 
 -- Read by :checkhealth without activating presentation.

@@ -41,6 +41,10 @@ template creation through validation, search and related-note retrieval.
 Use `rust E01`, `rust E02`, and `rust E03` to check the documented template,
 reading status, and paper provenance separately.
 
+Run `python scripts/verify.py editor A03` through `editor A06` for math
+previews, pipe-table alignment, fenced-code highlighting, and heading folds.
+The table, code, and fold fixtures verify behavior in an attached Neovim UI.
+
 **Windows console smoke test:** In a disposable workspace, create two Markdown
 notes with a relative link. Run `igneous tui --no-color` from Windows Terminal
 or the console. Check list selection with Up/Down and j/k, Tab for the graph,

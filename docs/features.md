@@ -6,10 +6,10 @@ Baseline: `3a90f65`, before integration of parallel Phase 0 work. Requirements r
 | --- | --- | --- | --- | --- | --- | --- |
 | A01 | E | 1 | Renderer | G01 | Render headings, emphasis, strike, lists, quotes, rules, links and fenced code. Compare visible cells and original bytes on nested, incomplete and plain text. | Implemented; [local evidence and size fallback](phase-1.md) |
 | A02 | E | 1 | Editor Lifecycle | A01 | Normal-only rendering; all Visual variants, Insert and other modes show source. Toggle buffers across splits and rapid transitions; compare undo, marks, registers, macros, motions and foreign extmarks after teardown. | Implemented; [local headless and screen-cell evidence](phase-1.md) |
-| A03 | H | 5 | Renderer | A02 | Show inline/block math and readable fallback; missing renderer and malformed expressions preserve source and editing. | Open |
-| A04 | H | 5 | Renderer | A02 | Align tables visually; test escaped pipes, Unicode widths, ragged cells and edit-mode byte equality. | Open |
-| A05 | H | 5 | Renderer | A02 | Preserve Tree-sitter fenced-language highlights; test installed/missing parser, malformed fence and teardown with existing highlights. | Open |
-| A06 | H | 5 | Editor Lifecycle | A02 | Fold nested headings without replacing user folding; test split-local state, manual folds, disable and teardown. | Open |
+| A03 | H | 5 | Renderer | A02 | Show inline/block math and readable fallback; missing renderer and malformed expressions preserve source and editing. | Opt-in TeX previews with readable source fallback; [focused verification](phase-5.md#advanced-markdown-rendering). |
+| A04 | H | 5 | Renderer | A02 | Align tables visually; test escaped pipes, Unicode widths, ragged cells and edit-mode byte equality. | Bounded display-only padding; [attached UI verification](phase-5.md#advanced-markdown-rendering). |
+| A05 | H | 5 | Renderer | A02 | Preserve Tree-sitter fenced-language highlights; test installed/missing parser, malformed fence and teardown with existing highlights. | Uses Tree-sitter injections and defers to active native highlighting; [attached UI verification](phase-5.md#advanced-markdown-rendering). |
+| A06 | H | 5 | Editor Lifecycle | A02 | Fold nested headings without replacing user folding; test split-local state, manual folds, disable and teardown. | Opt-in window-local fold expression with native controls; [attached UI verification](phase-5.md#advanced-markdown-rendering). |
 | A07 | M | 6 | Editor Actions | A02 | Explicit checkbox toggle edits only target token; test checked/unchecked, plain text, read-only buffer and one-step undo/redo. | Open |
 | A08 | M | 6 | Media | A02, B01 | Render allowed local images or fallback. Reject remote/escaping paths, handle missing capability, resize and cleanup. | Open |
 | A09 | M | 6 | Navigation | D07 | TOC preserves heading hierarchy and navigates to correct source; test repeated headings, empty document and stale selection. | Open |
@@ -90,5 +90,5 @@ For each accepted slice append ID, changed paths, candidate revision, baseline/r
 | 2 | Pending workspace, protocol and initial executable fixtures | Pending CLI inventory drift test and examples | Open |
 | 3 | Pending graph, TUI and handoff checks; terminal/tmux capabilities unverified | Pending interactive syntax and examples | Open |
 | 4 | [Integrated local checks and all six hosted jobs passed](phase-4.md#integrated-checks) | Verified by Independent Phase 4 skill reviewer: [review](phase-4.md#independent-phase-4-skill-verification) | Closed |
-| 5 | Pending paper workflow and advanced rendering | Pending integrated research examples/schema review | Open |
+| 5 | [Integrated local checks passed; hosted verification pending](phase-5.md#integrated-checks) | Verified by Independent Phase 5 skill reviewer: [review](phase-5.md#independent-phase-5-skill-verification) | Open |
 | 6 | Pending approved backlog and verified distribution matrix | Pending final supported command and workflow review | Open |

@@ -8,6 +8,7 @@
 :IgneousTags	igneous.txt	/*:IgneousTags*
 :IgneousToggle	igneous.txt	/*:IgneousToggle*
 igneous-commands	igneous.txt	/*igneous-commands*
+igneous-folds	igneous.txt	/*igneous-folds*
 igneous-setup	igneous.txt	/*igneous-setup*
 igneous-teardown	igneous.txt	/*igneous-teardown*
 igneous.txt	igneous.txt	/*igneous.txt*
