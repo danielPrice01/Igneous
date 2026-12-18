@@ -61,6 +61,13 @@ changing `'emoji'` in either direction realigns tables on both Neovim versions.
   Rust 1.85.0 for Linux GNU and Windows MSVC x86-64. Hosted Linux and
   Windows execution for Phase 5 is still pending.
 
+The [first hosted matrix](https://github.com/danielPrice01/Igneous/actions/runs/50207628446)
+passed macOS current and Ubuntu minimum. The other four jobs timed out
+in the attached table fixture before reaching its budget assertions.
+The fixture now exercises one row above the same cell limit and verifies
+that the later small table still aligns; a separate case checks the exact
+limit. The renderer is unchanged.
+
 ## Independent Phase 5 skill verification
 
 The reviewer compared the real executable's recursive help against the

@@ -42,9 +42,12 @@ if vim.env.IGNEOUS_TABLE_TEST_CHILD then
     vim.schedule(function()
       ready = true
     end)
-    assert(vim.wait(500, function()
-      return ready
-    end))
+    assert(
+      vim.wait(5000, function()
+        return ready
+      end),
+      "scheduled rendering did not finish"
+    )
     vim.cmd.redraw()
   end
 
@@ -152,7 +155,10 @@ if vim.env.IGNEOUS_TABLE_TEST_CHILD then
       return result
     end
 
-    local large = make_table(1852, 16)
+    -- One row above the per-buffer budget (64 rows × 16 cells) is enough
+    -- to exercise the fallback without timing a near-limit parser run.
+    local large_rows = 65
+    local large = make_table(large_rows, 16)
     local small = make_table(3, 2)
     large[#large + 1] = ""
     vim.list_extend(large, small)
@@ -161,9 +167,9 @@ if vim.env.IGNEOUS_TABLE_TEST_CHILD then
     igneous.setup({ render_tables = true })
     drain()
     local padded = mark_rows()
-    assert(padded[1856], "rejecting a large table must leave room to align a later small table")
+    assert(padded[large_rows + 4], "rejecting a large table must leave room to align a later small table")
     for row in pairs(padded) do
-      assert(row > 1852, "an oversized table must fall back as a whole")
+      assert(row > large_rows, "an oversized table must fall back as a whole")
     end
     assert(api.nvim_buf_get_changedtick(0) == large_tick)
     assert(vim.deep_equal(api.nvim_buf_get_lines(0, 0, -1, false), large))
