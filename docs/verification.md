@@ -35,6 +35,12 @@ the test volume supports them, concurrent creates, and symlink rejection. On
 Unix they also force a short write with a process file-size limit and verify
 that creation reports an I/O failure while leaving the partial note untouched.
 
+Run `python scripts/verify.py rust G05` for the skill's recursive CLI inventory
+and executable examples, including the offline paper-note workflow from
+template creation through validation, search and related-note retrieval.
+Use `rust E01`, `rust E02`, and `rust E03` to check the documented template,
+reading status, and paper provenance separately.
+
 **Windows console smoke test:** In a disposable workspace, create two Markdown
 notes with a relative link. Run `igneous tui --no-color` from Windows Terminal
 or the console. Check list selection with Up/Down and j/k, Tab for the graph,

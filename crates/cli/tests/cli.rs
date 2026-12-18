@@ -60,6 +60,63 @@ const TEMPLATE_SOURCE: &str =
     "---\ntags: [meeting]\n---\n# Séance {{title}}\n$(touch EXECUTED) ${HOME}\n";
 
 #[test]
+fn research_template_creates_a_valid_stub_and_preserves_existing_notes() {
+    const SKILL: &str = include_str!("../../../.opencode/skills/knowledge-management/SKILL.md");
+    let configuration = skill_block(SKILL, "### Paper-note template", "```yaml")
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.0.join("papers")).unwrap();
+    let config = fixture.0.join("templates.yaml");
+    fs::write(&config, &configuration).unwrap();
+    let path = "papers/Study notes.md";
+    let run = || {
+        fixture
+            .configured_cli(&["--json", "new", "paper", path])
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({"schema_version":1,"ok":true,"data":{"path":path}})
+    );
+    assert_eq!(
+        fixture.machine(0, &["inspect", path])["metadata"],
+        json!({"tags":["research/papers"]})
+    );
+    assert_eq!(
+        fixture.machine(0, &["validate", path])["diagnostics"],
+        json!([])
+    );
+    let note = fixture.0.join(path);
+    let mut source = fs::read_to_string(&note).unwrap();
+    for heading in [
+        "Summary",
+        "Evidence",
+        "Limitations",
+        "Open questions",
+        "Sources",
+    ] {
+        let line = format!("## {heading}");
+        assert!(source.lines().any(|actual| actual == line));
+    }
+    source.push_str("\nHuman review notes.\n");
+    fs::write(&note, &source).unwrap();
+
+    let output = run();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["error"]["code"],
+        "io"
+    );
+    assert_eq!(fs::read_to_string(note).unwrap(), source);
+    assert_eq!(fs::read_to_string(config).unwrap(), configuration);
+}
+
+#[test]
 fn templates_create_only_on_request_and_keep_literal_markdown() {
     let fixture = Fixture::new();
     fs::create_dir_all(fixture.0.join("notes/team")).unwrap();
@@ -484,6 +541,118 @@ fn metadata_filters_combine_with_labels_and_text_search() {
         fs::read_to_string(fixture.0.join("paper.md")).unwrap(),
         expected
     );
+}
+
+#[test]
+fn research_status_preserves_custom_and_absent_values() {
+    const FORMAT: &str = include_str!("../../../docs/metadata.md");
+    let example = skill_block(FORMAT, "### Reading and review status", "```markdown")
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    let fixture = Fixture::new();
+    let notes = [
+        ("review.md", example.as_str()),
+        ("absent.md", "---\nreview: {queue: local}\n---\n"),
+        ("generic.md", "---\nstatus: {build: passing}\n---\n"),
+    ];
+    for (path, source) in notes {
+        fs::write(fixture.0.join(path), source).unwrap();
+    }
+
+    let inspected = fixture.machine(0, &["inspect", "review.md"]);
+    assert_eq!(inspected["metadata"]["status"], "à relire");
+    assert_eq!(inspected["metadata"]["review"], json!({"queue": "local"}));
+    assert!(fixture.machine(0, &["inspect", "absent.md"])["metadata"]
+        .get("status")
+        .is_none());
+    assert_eq!(
+        fixture.machine(0, &["inspect", "generic.md"])["metadata"]["status"],
+        json!({"build": "passing"})
+    );
+    assert_eq!(fixture.machine(0, &["validate"])["diagnostics"], json!([]));
+    assert_eq!(
+        fixture.machine(0, &["list", "--status", "à relire"]),
+        json!({"documents":[{"path":"review.md","title":"review","tags":[]}]})
+    );
+    assert_eq!(
+        fixture.machine(0, &["list", "--status", "À relire"]),
+        json!({"documents":[]})
+    );
+    for (path, source) in notes {
+        assert_eq!(fs::read(fixture.0.join(path)).unwrap(), source.as_bytes());
+    }
+}
+
+#[test]
+fn research_provenance_preserves_complete_partial_and_legacy_records() {
+    const SKILL: &str = include_str!("../../../.opencode/skills/knowledge-management/SKILL.md");
+    let example = skill_block(SKILL, "## Example research note", "```markdown")
+        .collect::<Vec<_>>()
+        .join("\n");
+    let fixture = Fixture::new();
+    let notes = [
+        ("paper.md", example.as_str()),
+        ("partial.md", "---\ntitle: Partial record\nyear: 1950\n---\n"),
+        (
+            "legacy.md",
+            "---\nauthors: [Alan M. Turing, 12]\nyear: '1950'\ndoi: null\nsource_url: [local]\ncitation: {style: local}\n---\n",
+        ),
+        ("broken.md", "---\nauthors: [\n---\n"),
+    ];
+    for (path, source) in notes {
+        fs::write(fixture.0.join(path), source).unwrap();
+    }
+
+    assert_eq!(
+        fixture.machine(0, &["inspect", "paper.md"])["metadata"],
+        json!({
+            "title": "Computing Machinery and Intelligence",
+            "authors": ["Alan M. Turing"],
+            "year": 1950,
+            "doi": "10.1093/mind/LIX.236.433",
+            "source_url": "https://doi.org/10.1093/mind/LIX.236.433",
+            "citation": "Turing, A. M. (1950). Computing Machinery and Intelligence. Mind, 59(236), 433–460.",
+            "status": "to review",
+            "tags": ["research/papers"]
+        })
+    );
+    assert_eq!(
+        fixture.machine(0, &["inspect", "partial.md"])["metadata"],
+        json!({"title":"Partial record","year":1950})
+    );
+    assert_eq!(
+        fixture.machine(0, &["inspect", "legacy.md"])["metadata"],
+        json!({
+            "authors":["Alan M. Turing",12],"year":"1950","doi":null,
+            "source_url":["local"],"citation":{"style":"local"}
+        })
+    );
+    for path in ["paper.md", "partial.md", "legacy.md"] {
+        assert_eq!(
+            fixture.machine(0, &["validate", path])["diagnostics"],
+            json!([])
+        );
+    }
+    assert_eq!(
+        fixture.machine(4, &["validate", "broken.md"])["details"]["diagnostics"][0]["code"],
+        "invalid_yaml"
+    );
+    assert_eq!(
+        fixture.machine(0, &["list", "--year", "1950"]),
+        json!({"documents":[
+            {"path":"paper.md","title":"Computing Machinery and Intelligence","tags":["research/papers"]},
+            {"path":"partial.md","title":"Partial record","tags":[]}
+        ]})
+    );
+    assert_eq!(
+        fixture.machine(0, &["list", "--author", "Alan M. Turing"]),
+        json!({"documents":[
+            {"path":"paper.md","title":"Computing Machinery and Intelligence","tags":["research/papers"]}
+        ]})
+    );
+    for (path, source) in notes {
+        assert_eq!(fs::read(fixture.0.join(path)).unwrap(), source.as_bytes());
+    }
 }
 
 #[test]
@@ -972,6 +1141,83 @@ fn skill_block<'a>(skill: &'a str, heading: &str, fence: &str) -> impl Iterator<
         "missing code block in {heading}"
     );
     lines.take_while(|line| *line != "```")
+}
+
+#[test]
+fn skill_offline_paper_workflow_creates_validates_and_retrieves_note() {
+    const SKILL: &str = include_str!("../../../.opencode/skills/knowledge-management/SKILL.md");
+    let fixture = Fixture::new();
+    let notes = fixture.0.join("notes");
+    fs::create_dir_all(notes.join("papers")).unwrap();
+    let method = "---\ntags: [research/methods]\n---\n# Method reference\n";
+    fs::write(notes.join("method.md"), method).unwrap();
+
+    let edited_paper = skill_block(SKILL, "### Offline research workflow", "```markdown")
+        .collect::<Vec<_>>()
+        .join("\n");
+    let config = skill_block(SKILL, "### Paper-note template", "```yaml")
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(fixture.0.join("templates.yaml"), format!("{config}\n")).unwrap();
+
+    let discover = fixture.machine(0, &["--workspace", "notes", "tags"]);
+    assert_eq!(discover["tags"], json!(["research/methods"]));
+    let path = "papers/methods-study.md";
+    let create = || {
+        fixture
+            .configured_cli(&["--workspace", "notes", "--json", "new", "paper", path])
+            .output()
+            .unwrap()
+    };
+    let output = create();
+    assert!(output.status.success(), "{output:?}");
+    let created: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(created["data"]["path"], path);
+    assert_eq!(
+        fs::read_to_string(notes.join(path)).unwrap(),
+        "---\ntags: [research/papers]\n---\n\n## Summary\n\n## Evidence\n\n## Limitations\n\n## Open questions\n\n## Sources\n"
+    );
+    let draft = fixture.machine(0, &["--workspace", "notes", "validate", path]);
+    assert_eq!(draft["diagnostics"], json!([]));
+
+    // Model the explicit editor step using exactly the Markdown shown in the skill.
+    fs::write(notes.join(path), &edited_paper).unwrap();
+    let validation = fixture.machine(0, &["--workspace", "notes", "validate", path]);
+    assert_eq!(validation["diagnostics"], json!([]));
+    let inspection = fixture.machine(0, &["--workspace", "notes", "inspect", path]);
+    assert_eq!(
+        inspection["metadata"],
+        json!({"title": "Methods study", "status": "unread", "tags": ["research/methods"]})
+    );
+    let search = fixture.machine(
+        0,
+        &[
+            "--workspace",
+            "notes",
+            "search",
+            "Methods study",
+            "--status",
+            "unread",
+            "--tag-all",
+            "research/methods",
+        ],
+    );
+    assert_eq!(
+        search["documents"],
+        json!([{"path": path, "title": "Methods study", "tags": ["research/methods"]}])
+    );
+    let related = fixture.machine(0, &["--workspace", "notes", "related", path]);
+    assert_eq!(
+        related["related"],
+        json!([{
+            "path": "method.md", "score": 3, "shared_tags": ["research/methods"],
+            "outgoing": true, "incoming": false
+        }])
+    );
+    let retry = create();
+    assert_eq!(retry.status.code(), Some(3), "{retry:?}");
+    assert_eq!(fs::read_to_string(notes.join(path)).unwrap(), edited_paper);
+    assert_eq!(fs::read_to_string(notes.join("method.md")).unwrap(), method);
 }
 
 #[cfg(unix)]

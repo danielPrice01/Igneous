@@ -44,9 +44,13 @@ RUST_TESTS = {
     "D05": ("links",),
     "D06": ("links",),
     "D07": ("links",),
+    "E01": ("cli",),
+    "E02": ("cli",),
+    "E03": ("cli",),
     "F01": ("cli",),
     "G02": ("protocol",),
     "G04": ("cli",),
+    "G05": ("cli",),
     "G06": ("cli",),
 }
 EDITOR_TESTS = {
@@ -265,8 +269,15 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "picker_reuses", env=env)
                 return
             targets = [arg for name in RUST_TESTS[feature] for arg in ("--test", name)]
-            package = "igneous" if feature in ("B07", "B09", "F01", "G04", "G06") else "igneous-core"
-            test_filter = {"B07": "same_relative_note_stays_isolated", "B09": "templates_"}.get(feature)
+            package = "igneous" if feature in ("B07", "B09", "E01", "E02", "E03", "F01", "G04", "G05", "G06") else "igneous-core"
+            test_filter = {
+                "B07": "same_relative_note_stays_isolated",
+                "B09": "templates_",
+                "E01": "research_template_",
+                "E02": "research_status_",
+                "E03": "research_provenance_",
+                "G05": "skill_",
+            }.get(feature)
             case = [test_filter] if test_filter else []
             check("cargo", "test", "--offline", "--locked", "-p", package, *targets, *case, env=env)
             if feature == "B01":
