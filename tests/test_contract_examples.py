@@ -60,11 +60,11 @@ class ContractExamples(unittest.TestCase):
         sort = " [--sort-by FIELD [--descending]]"
         arguments = {"inspect": " PATH", "related": " PATH [--weights L,S,B,C]", "validate": " [PATH]", "search": " QUERY",
                      "grep": " TEXT", "new": " TEMPLATE [--] PATH", "check-links": " [PATH]",
-                     "rename-plan": " [--] FROM TO", "bibliography": " [--bibtex]", "import-bibtex": " TEXT",
+                     "rename-plan": " [--] FROM TO", "rename": " [--] FROM TO", "bibliography": " [--bibtex]", "import-bibtex": " TEXT",
                      "tui": f" [FILTER ...]{sort} [--no-color] [--editor EXE] [--nvim-server ADDR]"}
         for command in commands:
             prefix = "igneous [--workspace DIR]"
-            if command != "tui":
+            if command not in {"tui", "rename"}:
                 prefix += " [--json]"
             suffix = arguments.get(command, "")
             if command in {"list", "search", "grep", "graph"}:

@@ -324,7 +324,7 @@ def run(selector, directory, feature):
                 "B07": "same_relative_note_stays_isolated",
                 "B09": "templates_",
                 "D11": "check_links_",
-                "D12": "rename_plan_",
+                "D12": "rename_",
                 "E05": "duplicates_",
                 "E06": "bibliography_",
                 "E08": "bibliography_",
@@ -335,6 +335,8 @@ def run(selector, directory, feature):
             }.get(feature)
             case = [test_filter] if test_filter else []
             check("cargo", "test", "--offline", "--locked", "-p", package, *targets, *case, env=env)
+            if feature == "D12" and sys.platform in ("linux", "darwin"):
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "rename_interruptions", env=env)
             if feature == "D11":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--bin", "igneous", "check_links_output_limits", env=env)
             if feature == "B01":

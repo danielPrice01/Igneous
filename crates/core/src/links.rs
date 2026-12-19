@@ -1,5 +1,8 @@
 //! Explicit document links and backlinks.
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) mod rewrite;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::{io, ops::Range, path::Path};
 
@@ -285,6 +288,8 @@ struct Heading {
 struct Reference {
     text: String,
     wiki: bool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    inline: bool,
     line: usize,
     span: Range<usize>,
 }
@@ -344,6 +349,8 @@ impl ParsedNote {
                 }) if image_depth == 0 => {
                     note.links.push(Reference {
                         text: dest_url.into_string(),
+                        #[cfg(any(target_os = "linux", target_os = "macos"))]
+                        inline: link_type == LinkType::Inline,
                         wiki: matches!(link_type, LinkType::WikiLink { .. }),
                         line: line(),
                         span,

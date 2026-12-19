@@ -48,9 +48,11 @@ igneous related --help
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous validate --help
 igneous [--workspace DIR] [--json] rename-plan [--] FROM TO
+igneous [--workspace DIR] rename [--] FROM TO
 igneous [--workspace DIR] [--json] check-links [PATH]
 igneous check-links --help
 igneous rename-plan --help
+igneous rename --help
 igneous [--workspace DIR] [--json] new TEMPLATE [--] PATH
 igneous new --help
 igneous [--workspace DIR] tui [FILTER ...] [--sort-by FIELD [--descending]] [--no-color] [--editor EXE] [--nvim-server ADDR]
@@ -74,6 +76,7 @@ igneous tui --help
 | `inspect PATH` | Return `path`, decoded `metadata` and `diagnostics`. A readable note with malformed frontmatter can still be inspected; its `metadata` is `null`. Absent frontmatter produces `{}`. |
 | `related PATH` | Return `source` and ranked `related` notes, with `path`, `score`, `shared_tags`, `outgoing` and `incoming` for each. An indexed note with no suggestions succeeds with an empty array. |
 | `validate [PATH]` | Return `diagnostics` for the specified note, or for all indexed notes if `PATH` is omitted. Warnings alone succeed. |
+| `rename [--] FROM TO` | Interactive review and restricted rename with backups. No JSON. |
 | `rename-plan [--] FROM TO` | Preview changed and unresolved note links without writing files. |
 | `check-links [PATH]` | Report unresolved local Markdown and wiki links from the specified note, or from all indexed notes. Read-only and separate from `validate`. |
 | `new TEMPLATE PATH` | Explicitly create one Markdown file from a named template and return `path`. Requires both arguments and never overwrites an existing entry. |
@@ -166,8 +169,8 @@ Output defaults to human-readable text. `--json` returns one UTF-8 JSON object
 and a newline, with `schema_version: 1` and `ok: true, data` on success or
 `ok: false, error` on failure. The error contains `code` and `message`, plus
 `details` for validation and failed doctor checks. Help and version reject
-JSON mode. Only `new` writes a note. Commands do not initialize vaults or edit
-existing notes.
+JSON mode. Only `new` and explicitly confirmed `rename` write notes. Commands do not initialize vaults.
+
 `rename-plan [--] FROM TO` simulates a Markdown rename with unchanged
 contents, e.g. `igneous --workspace notes --json rename-plan papers/example.md papers/revised.md`.
 Both arguments are required workspace-relative note identifiers. Use `--`
@@ -184,8 +187,44 @@ Unavailable notes, collisions, scan errors or results above 100,000 rows or
 
 This is a read-only simulation of indexed note links. It cannot guarantee a
 safe move, reserve paths or apply changes. No files change on interruption.
-Re-run after concurrent edits or external renames. Automated rewriting and
-recovery for multi-file changes remain unavailable.
+Re-run after concurrent edits or external renames.
+
+**Interactive rename**. On macOS and Linux with exclusive rename support,
+`igneous --workspace notes rename old.md next.md` offers a new review before
+writing. Both names are required, with optional `--` before the pair.
+Use only with explicit permission. Close editors and stop concurrent writers.
+Only basic Unix mode is preserved on replacements. Originals retain their
+extended metadata. Avoid this operation where ACLs or extended attributes
+must carry over. Review every change and type the exact displayed confirmation.
+Any other answer cancels. Success and cancellation exit 0. JSON mode is
+rejected (exit 2). Unsupported filesystems, platforms, paths, scan errors,
+ambiguous or unsupported edits and detected concurrent changes exit 3.
+
+Use a private workspace with at most 64 indexed, valid UTF-8 notes totaling
+at most 4 MiB, all at the root. Names must be ASCII alphanumerics, underscores
+or hyphens starting with an alphanumeric, plus lowercase `.md`, at most 128
+bytes including extension. Case-only changes are rejected. Notes must be
+single-link regular files, owner readable and writable, with no execute,
+special or group/other write bits. The workspace must be owner-controlled,
+and edited notes must match the recovery directory's owner and group.
+Only resolved, indexed links participate. Supported affected references are
+simple inline destinations such as `[see](old.md#intro)` and unaliased wiki
+links such as `[[old]]`. Up to 256 replacements of destinations of up to
+256 bytes are allowed. Changes to headings and unsupported references are
+refused. External URLs, images, excluded notes and plain text are outside
+the link graph. No automatic edits occur after an external rename.
+
+**Recovery**. The command checks reviewed inputs again, stages replacements,
+moves originals to `.igneous-recovery-*`, then publishes each replacement
+without overwriting existing paths. Multiple files do not change atomically.
+On failure or interruption, stop editing and inspect the recovery directory.
+Read `RECOVERY.txt`. Compare each `.bak` original with its independent
+`.reviewed` copy and the current paths. Keep any late writes and
+concurrent versions separately. Restore missing originals without
+overwriting existing paths. A missing backup may mean staging stopped early.
+`.next` files are proposals. Check links and review all copies before any
+manual cleanup. Backups remain even after success. There is no automatic
+rollback or protection against disk failure.
 
 Use `--json graph` to export the directed graph to stdout without modifying
 notes. A write failure returns exit 1. The default view includes all matching

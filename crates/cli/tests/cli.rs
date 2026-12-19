@@ -1047,6 +1047,150 @@ fn inventory_help_and_version_do_not_need_a_workspace() {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn rename_requires_review_and_preserves_recoverable_originals() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    fs::set_permissions(&fixture.0, fs::Permissions::from_mode(0o700)).unwrap();
+    let note = fixture.0.join("old.md");
+    let other = fixture.0.join("other.md");
+    let dest = fixture.0.join("next.md");
+    let source="---\r\ntitle: old.md\r\n---\r\n# Chapter\r\n[go](old.md#chapter) \u{0060}[[old]]\u{0060}\r\n";
+    fs::write(&note, source).unwrap();
+    fs::write(&other, "[[old]] [go](old.md)").unwrap();
+    fs::set_permissions(&note, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o600)).unwrap();
+    let args = ["rename", "old.md", "next.md"];
+    let run = |apply: bool, during: fn(&std::path::Path)| {
+        let mut child = fixture
+            .configured_cli(&args)
+            .env_remove("IGNEOUS_CONFIG")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut preview = String::new();
+        for line in (&mut stdout).lines() {
+            let line = line.unwrap();
+            if line.starts_with("Type APPLY ") {
+                break;
+            }
+            preview.push_str(&line);
+        }
+        assert!(
+            preview.contains("other.md")
+                && preview.contains("old.md#chapter")
+                && preview.contains("next.md#chapter"),
+            "{preview}"
+        );
+        during(&fixture.0);
+        let answer = if apply {
+            format!("APPLY {}", child.id())
+        } else {
+            "no".to_owned()
+        };
+        writeln!(child.stdin.take().unwrap(), "{answer}").unwrap();
+        child.wait_with_output().unwrap()
+    };
+    assert!(run(false, |_| {}).status.success());
+    assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 2);
+    assert_eq!(
+        run(true, |dir| fs::write(dir.join("other.md"), "external")
+            .unwrap())
+        .status
+        .code(),
+        Some(3)
+    );
+    assert_eq!(fs::read_to_string(&other).unwrap(), "external");
+    fs::write(&other, "[[old]] [go](old.md)").unwrap();
+    assert_eq!(
+        run(true, |dir| fs::write(dir.join("next.md"), "collision")
+            .unwrap())
+        .status
+        .code(),
+        Some(3)
+    );
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "collision");
+    fs::remove_file(&dest).unwrap();
+    let output = run(true, |_| {});
+    assert!(output.status.success(), "{output:?}");
+    assert!(!note.exists());
+    assert_eq!(
+        fs::read_to_string(dest).unwrap(),
+        source.replace("(old.md#", "(next.md#")
+    );
+    assert_eq!(fs::read_to_string(other).unwrap(), "[[next]] [go](next.md)");
+    let recovery = fs::read_dir(&fixture.0)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| p.is_dir())
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(recovery.join("old.md.bak")).unwrap(),
+        source
+    );
+    assert_eq!(
+        fs::read_to_string(recovery.join("other.md.bak")).unwrap(),
+        "[[old]] [go](old.md)"
+    );
+    assert_eq!(fixture.machine(0, &["check-links"])["issues"], json!([]));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn rename_refuses_case_variants_of_excluded_paths() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let dir = &fixture.0;
+    for (name, text) in [("old.md", "# Original"), ("other.md", "[[old]]")] {
+        fs::write(dir.join(name), text).unwrap();
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    for name in ["OLD.md", "OTHER.md", "NEW.md"] {
+        fs::write(dir.join("templates.yaml"), format!("exclude: [{name}]\n")).unwrap();
+        let result = fixture
+            .configured_cli(&["rename", "old.md", "new.md"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(3), "{name}: {result:?}");
+        assert!(!dir.join("new.md").exists());
+        assert_eq!(fs::read_to_string(dir.join("other.md")).unwrap(), "[[old]]");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn rename_refuses_unsupported_or_ambiguous_inputs_without_writes() {
+    let fixture = Fixture::new();
+    let args = ["rename", "old.md", "new.md"];
+    let root = &fixture.0;
+    fs::write(root.join("old.md"), "# Title").unwrap();
+    for text in [
+        "[[missing]]",
+        "[relative](./old.md)",
+        "[alias][ref]\n\n[ref]: old.md",
+        "[[old|alias]]",
+        "[[old#missing]]",
+    ] {
+        fs::write(root.join("other.md"), text).unwrap();
+        assert_eq!(fixture.cli(&args).status.code(), Some(3), "{text}");
+        assert_eq!(fs::read_to_string(root.join("other.md")).unwrap(), text);
+        assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+    }
+    fs::write(root.join("other.md"), "[link](old.md)").unwrap();
+    fs::hard_link(root.join("old.md"), root.join("hardlink")).unwrap();
+    assert_eq!(fixture.cli(&args).status.code(), Some(3));
+    fs::remove_file(root.join("hardlink")).unwrap();
+    std::os::unix::fs::symlink("other.md", root.join("new.md")).unwrap();
+    assert_eq!(fixture.cli(&args).status.code(), Some(3));
+    assert_eq!(fixture.machine(2, &args)["code"], "usage");
+    assert_eq!(fs::read_to_string(root.join("old.md")).unwrap(), "# Title");
+}
+
 #[test]
 fn rename_plan_models_retargeting_ambiguity_and_external_renames_without_writes() {
     let fixture = Fixture::new();

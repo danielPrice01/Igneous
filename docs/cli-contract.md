@@ -23,6 +23,7 @@ igneous [--workspace DIR] [--json] inspect PATH
 igneous [--workspace DIR] [--json] related PATH [--weights L,S,B,C]
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous [--workspace DIR] [--json] rename-plan [--] FROM TO
+igneous [--workspace DIR] rename [--] FROM TO
 igneous [--workspace DIR] [--json] check-links [PATH]
 igneous [--workspace DIR] [--json] search QUERY [FILTER ...]
 igneous [--workspace DIR] [--json] grep TEXT [FILTER ...]
@@ -53,6 +54,7 @@ and cannot escape. Use `--` before a note path starting with a hyphen.
 | `inspect` | `path`, `metadata` (object or null), `diagnostics` as in [note format](metadata.md) |
 | `related` | `source`: the exact note identifier; `related`: ranked `{path,score,shared_tags,outgoing,incoming}` suggestions |
 | `validate` | `diagnostics` for one note or all notes; an empty array is valid |
+| `rename` | Interactive review and restricted rename with backups. No JSON. |
 | `rename-plan` | Preview `from`, `to` and affected or unresolved `links` without editing notes. |
 | `check-links` | `issues` for unresolved local links from one note or all indexed notes |
 | `new` | `path`: the new note's workspace-relative path (also printed in human mode) |
@@ -138,8 +140,44 @@ Unavailable notes, collisions, scan errors or results above 100,000 rows or
 
 This is a read-only simulation of indexed note links. It cannot guarantee a
 safe move, reserve paths or apply changes. No files change on interruption.
-Re-run after concurrent edits or external renames. Automated rewriting and
-recovery for multi-file changes remain unavailable.
+Re-run after concurrent edits or external renames.
+
+**Interactive rename**. On macOS and Linux with exclusive rename support,
+`igneous --workspace notes rename old.md next.md` offers a new review before
+writing. Both names are required, with optional `--` before the pair.
+Use only with explicit permission. Close editors and stop concurrent writers.
+Only basic Unix mode is preserved on replacements. Originals retain their
+extended metadata. Avoid this operation where ACLs or extended attributes
+must carry over. Review every change and type the exact displayed confirmation.
+Any other answer cancels. Success and cancellation exit 0. JSON mode is
+rejected (exit 2). Unsupported filesystems, platforms, paths, scan errors,
+ambiguous or unsupported edits and detected concurrent changes exit 3.
+
+Use a private workspace with at most 64 indexed, valid UTF-8 notes totaling
+at most 4 MiB, all at the root. Names must be ASCII alphanumerics, underscores
+or hyphens starting with an alphanumeric, plus lowercase `.md`, at most 128
+bytes including extension. Case-only changes are rejected. Notes must be
+single-link regular files, owner readable and writable, with no execute,
+special or group/other write bits. The workspace must be owner-controlled,
+and edited notes must match the recovery directory's owner and group.
+Only resolved, indexed links participate. Supported affected references are
+simple inline destinations such as `[see](old.md#intro)` and unaliased wiki
+links such as `[[old]]`. Up to 256 replacements of destinations of up to
+256 bytes are allowed. Changes to headings and unsupported references are
+refused. External URLs, images, excluded notes and plain text are outside
+the link graph. No automatic edits occur after an external rename.
+
+**Recovery**. The command checks reviewed inputs again, stages replacements,
+moves originals to `.igneous-recovery-*`, then publishes each replacement
+without overwriting existing paths. Multiple files do not change atomically.
+On failure or interruption, stop editing and inspect the recovery directory.
+Read `RECOVERY.txt`. Compare each `.bak` original with its independent
+`.reviewed` copy and the current paths. Keep any late writes and
+concurrent versions separately. Restore missing originals without
+overwriting existing paths. A missing backup may mean staging stopped early.
+`.next` files are proposals. Check links and review all copies before any
+manual cleanup. Backups remain even after success. There is no automatic
+rollback or protection against disk failure.
 
 Use `--json graph` to export the directed graph to stdout without modifying
 notes. A write failure returns exit 1. The default view includes all matching
@@ -296,7 +334,7 @@ paths. Workspace validation reports a warning (`unrepresentable_path`) on its
 nearest representable parent, using `.` for the root. Never emit a lossy filename
 as a document path; an explicit unrepresentable path argument is a usage error.
 
-Default output is human-readable. With `--json`, every noninteractive command emits one UTF-8 JSON object plus LF on stdout, even on error. No color, prompts or logs on stdout. `schema_version` is integer `1`; consumers reject unsupported versions and tolerate additive fields. `ok:true` carries `data`; `ok:false` carries `error:{code,message,details?}`. `details` is an optional object. Error codes and exit statuses are stable; prose is not. Only `new` creates a source note; existing notes are never modified.
+Default output is human-readable. With `--json`, every noninteractive command emits one UTF-8 JSON object plus LF on stdout, even on error. No color, prompts or logs on stdout. `schema_version` is integer `1`; consumers reject unsupported versions and tolerate additive fields. `ok:true` carries `data`; `ok:false` carries `error:{code,message,details?}`. `details` is an optional object. Error codes and exit statuses are stable; prose is not. Only `new` and explicitly confirmed `rename` write notes.
 
 Example invocation: `igneous --workspace "/my notes" --json list --tag-all systems`. Possible response:
 

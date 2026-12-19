@@ -20,6 +20,7 @@ pub enum Command {
     Validate,
     CheckLinks,
     RenamePlan,
+    Rename,
     New,
     Tui,
 }
@@ -82,6 +83,12 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
         "validate",
         " [PATH]",
         "Validate one note or the workspace",
+    ),
+    (
+        Command::Rename,
+        "rename",
+        " [--] FROM TO",
+        "Interactively rename and update simple links with retained backups (macOS/Linux)",
     ),
     (
         Command::RenamePlan,
@@ -180,7 +187,9 @@ pub fn help(command: Option<Command>) -> String {
                 .iter()
                 .find(|(entry, ..)| *entry == command)
                 .expect("all commands have help");
-            let mut text = if command == Command::Tui {
+            let mut text = if command == Command::Rename {
+                format!("{description}\n\nUsage: igneous [--workspace DIR] {name}{arguments}\n       igneous {name} --help\n\nOnly simple root-level .md names, up to 64 notes and 4 MiB total. FROM must exist and TO must be absent. Review before typing the exact confirmation. Cancel with Enter. No JSON mode. Inspect the reported recovery directory after an interruption. See the CLI contract for limitations.\n")
+            } else if command == Command::Tui {
                 format!("{description}\n\nUsage: igneous [--workspace DIR] {name}{arguments}\n       igneous {name} --help\n\nRequires a terminal. Does not support --json.\n")
             } else {
                 format!("{description}\n\nUsage: igneous [--workspace DIR] [--json] {name}{arguments}\n       igneous {name} --help\n\n{GLOBAL}")
@@ -493,7 +502,10 @@ pub fn parse(
                 return Err("--center conflicts with --orphans".into());
             }
         }
-        Command::RenamePlan => {
+        Command::RenamePlan | Command::Rename => {
+            if command == Command::Rename && *machine {
+                return Err("rename does not support --json".into());
+            }
             let explicit = arguments.peek().is_some_and(|arg| arg == "--");
             if explicit {
                 arguments.next();
@@ -503,7 +515,7 @@ pub fn parse(
                     .next()
                     .and_then(|arg| arg.into_string().ok())
                     .filter(|arg| explicit || !arg.starts_with('-'))
-                    .ok_or("rename-plan requires FROM TO (use -- before a leading hyphen)")?;
+                    .ok_or("rename requires FROM TO (use -- before a leading hyphen)")?;
                 *slot = Some(note_id(Path::new(&path))?);
             }
         }

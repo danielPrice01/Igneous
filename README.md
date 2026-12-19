@@ -101,6 +101,10 @@ igneous --workspace notes tui
 See the [CLI reference](docs/cli-contract.md) for graph depth and export,
 weighted research suggestions, BibTeX exchange and the read-only
 `rename-plan` command. It reports affected links and leaves files in place.
+On macOS and Linux, `rename` can apply a restricted root-level rename after
+review. Close editors first. It retains recovery copies and updates files
+individually. Read the [limitations and recovery instructions](docs/cli-contract.md)
+before using it.
 Bibliography output requires explicit `citation_verified: true` metadata.
 
 For darker graph labels on light backgrounds, set `IGNEOUS_THEME=light`.

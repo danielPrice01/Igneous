@@ -10,6 +10,8 @@ use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 
 mod config;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod rename;
 mod templates;
 
 /// An empty directory at the vault root is sufficient to mark the vault.

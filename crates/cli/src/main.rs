@@ -166,6 +166,13 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
     }
     let current = std::env::current_dir().map_err(Failure::io)?;
     let workspace = Workspace::configured(&current, root.as_deref()).map_err(Failure::io)?;
+    if command == Command::Rename {
+        return rename(
+            &workspace,
+            options.operand.as_deref().expect("FROM"),
+            options.destination.as_deref().expect("TO"),
+        );
+    }
     if command == Command::RenamePlan {
         return rename_plan(
             &workspace,
@@ -230,7 +237,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
     let index = snapshot.map_err(Failure::io)?;
     match command {
         Command::Doctor => unreachable!("doctor handled above"),
-        Command::New | Command::RenamePlan => unreachable!("handled above"),
+        Command::New | Command::RenamePlan | Command::Rename => unreachable!("handled above"),
         Command::Refresh => {
             let count = index.documents(Filter::default()).count();
             Ok((
@@ -465,6 +472,34 @@ fn related_report(index: &Index, path: &str, weights: Option<[u8; 4]>) -> Result
         lines.push("  (no suggestions)".into());
     }
     Ok((json!({"source":path,"related":rows}), lines))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename(_: &Workspace, _: &str, _: &str) -> Result<Report, Failure> {
+    Err(Failure::io(
+        "reviewed rename needs exclusive rename support on macOS/Linux; use rename-plan",
+    ))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename(workspace: &Workspace, from: &str, to: &str) -> Result<Report, Failure> {
+    use std::io::{BufRead, Read};
+    let result=workspace.rename_reviewed(from,to,|changes|{
+        let answer=format!("APPLY {}",std::process::id());
+        let mut lines=vec![format!("Rename {from} -> {to} in {}",workspace.root().display()),format!("Link updates ({}):",changes.len())];
+        lines.extend_from_slice(changes);
+        lines.push("Originals will remain in a private recovery directory. Close editors first. Replacement files preserve basic Unix mode only. Multi-file publication is not atomic.".into());
+        lines.push(format!("Type {answer} and press Enter to confirm, or press Enter to cancel."));
+        human_lines(&mut io::stdout().lock(),&lines)?;
+        let mut input=String::new();
+        io::stdin().lock().take(64).read_line(&mut input)?;
+        Ok(input.ends_with('\n') && input.trim_end_matches(['\r','\n'])==answer)
+    }).map_err(Failure::io)?;
+    let message = match result {
+        Some(dir) => format!("Renamed {from} to {to}. Originals and recovery instructions: {dir}"),
+        None => "Canceled. No files changed.".into(),
+    };
+    Ok((Value::Null, vec![message]))
 }
 
 fn rename_plan(workspace: &Workspace, from: &str, to: &str) -> Result<Report, Failure> {
