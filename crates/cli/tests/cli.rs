@@ -61,7 +61,7 @@ const TEMPLATE_SOURCE: &str =
 
 #[test]
 fn research_template_creates_a_valid_stub_and_preserves_existing_notes() {
-    const SKILL: &str = include_str!("../../../.opencode/skills/knowledge-management/SKILL.md");
+    const SKILL: &str = include_str!("../../../SKILL.md");
     let configuration = skill_block(SKILL, "### Paper-note template", "```yaml")
         .collect::<Vec<_>>()
         .join("\n")
@@ -545,7 +545,7 @@ fn metadata_filters_combine_with_labels_and_text_search() {
 
 #[test]
 fn research_status_preserves_custom_and_absent_values() {
-    const SKILL: &str = include_str!("../../../.opencode/skills/knowledge-management/SKILL.md");
+    const SKILL: &str = include_str!("../../../SKILL.md");
     let example = skill_block(SKILL, "### Reading and review status", "```markdown")
         .collect::<Vec<_>>()
         .join("\r\n");
@@ -585,7 +585,7 @@ fn research_status_preserves_custom_and_absent_values() {
 
 #[test]
 fn research_provenance_preserves_complete_partial_and_legacy_records() {
-    const SKILL: &str = include_str!("../../../.opencode/skills/knowledge-management/SKILL.md");
+    const SKILL: &str = include_str!("../../../SKILL.md");
     let example = skill_block(SKILL, "## Example research note", "```markdown")
         .collect::<Vec<_>>()
         .join("\n");
@@ -1326,7 +1326,7 @@ fn check_links_rejects_incomplete_workspace_scans() {
 
 #[test]
 fn skill_inventory_matches_recursive_help_and_examples_run() {
-    const SKILL: &str = include_str!("../../../.opencode/skills/knowledge-management/SKILL.md");
+    const SKILL: &str = include_str!("../../../SKILL.md");
     let fixture = Fixture::new();
     let top = String::from_utf8(fixture.cli(&["--help"]).stdout).unwrap();
     let commands: Vec<_> = top
@@ -1422,7 +1422,7 @@ fn skill_block<'a>(skill: &'a str, heading: &str, fence: &str) -> impl Iterator<
 
 #[test]
 fn skill_offline_paper_workflow_creates_validates_and_retrieves_note() {
-    const SKILL: &str = include_str!("../../../.opencode/skills/knowledge-management/SKILL.md");
+    const SKILL: &str = include_str!("../../../SKILL.md");
     let fixture = Fixture::new();
     let notes = fixture.0.join("notes");
     fs::create_dir_all(notes.join("papers")).unwrap();

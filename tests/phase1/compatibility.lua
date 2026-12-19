@@ -198,12 +198,12 @@ function fixture.same_cell_decorations()
   return cells
 end
 
-function fixture.marker_attrs()
+function fixture.marker_attrs(line, offset)
   vim.cmd.redraw()
   local attrs = {}
   for _, win in ipairs(windows) do
-    local pos = vim.fn.screenpos(win, 7, 1)
-    attrs[#attrs + 1] = vim.fn.screenattr(pos.row, pos.col)
+    local pos = vim.fn.screenpos(win, line or 7, 1)
+    attrs[#attrs + 1] = vim.fn.screenattr(pos.row, pos.col + (offset or 0))
   end
   return attrs
 end
@@ -319,6 +319,20 @@ local function run(path, order, ui, baseline_cells, foreign_markers)
       if coexistence then
         marker_cells = call("same_cell_decorations")
         equal(foreign_markers or { { "X", "X" }, { "Y", ">" } }, marker_cells, "visible same-cell decorations")
+      end
+      if project_enabled then
+        -- Check the visible heading band with the native highlighter still active.
+        eval("vim.treesitter.start()")
+        local heading = call("marker_attrs", 1, 14)
+        local body = call("marker_attrs", 2, 32)
+        input("i", "i")
+        local source_heading = call("marker_attrs", 1, 14)
+        equal(body, call("marker_attrs", 2, 32), "heading background stays off the next line")
+        for win, attr in ipairs(heading) do
+          assert(attr ~= source_heading[win], "heading looks identical in Normal and Insert in split " .. win)
+        end
+        input("<Esc>", "n")
+        equal(heading, call("marker_attrs", 1, 14), "heading restored after Insert")
       end
       -- Recent stock Markdown ftplugins also apply @markup.list.
       eval("vim.treesitter.stop()")

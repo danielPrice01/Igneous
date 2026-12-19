@@ -15,6 +15,10 @@ presentation loads when an eligible buffer is encountered. Eligibility
 requires an ordinary buffer (empty 'buftype') with a configured 'filetype'.
 There are no default mappings. Rendering works without a backend.
 
+In Normal mode, headings use the theme's CursorLine highlight across the
+line. Insert and Visual modes remove Igneous decorations. Neovim's syntax
+colors can remain visible in every mode. Markdown punctuation stays in place.
+
 Igneous styles list and quote markers in place, leaving those cells available
 to native conceal and to another plugin's virtual text.
 

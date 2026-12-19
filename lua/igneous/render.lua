@@ -52,12 +52,19 @@ local function optional_query(language, source)
   return ok and query or false
 end
 
-local function highlight(buf, node, group, priority)
+local function highlight(buf, node, group, priority, heading_lines)
   local row, col, end_row, end_col = node:range()
+  -- Line highlights include the end row even when the syntax node ends at
+  -- column zero of the next paragraph. Keep the band on the heading itself.
+  if heading_lines and end_col == 0 and end_row > row then
+    end_col = #heading_lines[end_row]
+    end_row = end_row - 1
+  end
   api.nvim_buf_set_extmark(buf, namespace, row, col, {
     end_row = end_row,
     end_col = end_col,
     hl_group = group,
+    line_hl_group = heading_lines and "CursorLine" or nil,
     priority = priority,
   })
 end
@@ -111,6 +118,8 @@ function M.paint(buf, options)
       if capture == "definition" then
         local text = vim.treesitter.get_node_text(node, source)
         definitions[reference_key(text:sub(2, -2))] = true
+      elseif capture:find("^markup%.heading%.") then
+        highlight(buf, node, "@" .. capture, 90, snapshot.lines)
       elseif capture == "bullet" then
         marker(buf, node, "@markup.list")
       elseif capture == "quote_marker" then
