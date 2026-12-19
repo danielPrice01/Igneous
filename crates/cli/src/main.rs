@@ -2,6 +2,7 @@ mod args;
 mod editor_tags;
 mod graph_matrix;
 mod handoff;
+mod media;
 mod tui;
 
 use std::collections::BTreeSet;
@@ -11,6 +12,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use args::{Action, Command, Options};
+use igneous_core::bibliography;
 use igneous_core::graph::Graph;
 use igneous_core::index::{Diagnostic, Document, Index};
 use igneous_core::labels::Filter;
@@ -23,6 +25,29 @@ use serde_json::{json, Value};
 
 fn main() -> ExitCode {
     let argv: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [flag, root, path] = argv.as_slice() {
+        if flag == "--_editor-pdf-v1" {
+            let root = std::path::Path::new(root);
+            let permitted = root.is_absolute()
+                && Workspace::configured(root, Some(root)).is_ok_and(|ws| {
+                    path.to_str().is_some_and(|name| ws.portable_path(name))
+                        && std::path::Path::new(path)
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+                });
+            return if permitted {
+                plain("pdf-v1")
+            } else {
+                ExitCode::FAILURE
+            };
+        }
+    }
+    if argv.first().is_some_and(|a| a == "--_editor-image-v1") {
+        return match media::editor_image(&argv[1..]) {
+            Some(value) => ExitCode::from(u8::from(wire(value).is_err())),
+            _ => ExitCode::FAILURE,
+        };
+    }
     if argv.len() == 1 && argv[0] == "--_editor-tags-v1" {
         return editor_tags::run();
     }
@@ -130,8 +155,24 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
     if command == Command::Tui && !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
         return Err(Failure::new(2, "usage", "tui requires a terminal".into()));
     }
+    if command == Command::ImportBibtex {
+        let (key, metadata) = bibliography::import(options.operand.as_deref().unwrap_or_default())
+            .ok_or_else(|| {
+                Failure::new(2, "usage", "Invalid or unsupported BibTeX record".into())
+            })?;
+        let data = json!({"key":key,"metadata":metadata_value(&Metadata::Mapping(metadata))});
+        let line = data.to_string();
+        return Ok((data, vec![line]));
+    }
     let current = std::env::current_dir().map_err(Failure::io)?;
     let workspace = Workspace::configured(&current, root.as_deref()).map_err(Failure::io)?;
+    if command == Command::RenamePlan {
+        return rename_plan(
+            &workspace,
+            options.operand.as_deref().expect("FROM"),
+            options.destination.as_deref().expect("TO"),
+        );
+    }
     if command == Command::New {
         let template = options.template.as_deref().expect("new requires TEMPLATE");
         let path = options.operand.as_deref().expect("new requires PATH");
@@ -152,7 +193,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
     };
     let snapshot = Index::build(&workspace, &[]).and_then(|index| {
         if let Some(error) = index.diagnostics().iter().find(|diagnostic| {
-            (command == Command::CheckLinks
+            ((command == Command::CheckLinks || options.unresolved || options.orphans)
                 && matches!(
                     diagnostic.code,
                     "document_limit"
@@ -189,7 +230,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
     let index = snapshot.map_err(Failure::io)?;
     match command {
         Command::Doctor => unreachable!("doctor handled above"),
-        Command::New => unreachable!("new handled above"),
+        Command::New | Command::RenamePlan => unreachable!("handled above"),
         Command::Refresh => {
             let count = index.documents(Filter::default()).count();
             Ok((
@@ -207,7 +248,36 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
                 exclude: &exclude,
             };
             if command == Command::Graph {
-                return Ok(graph_report(Graph::filtered(&index, labels)));
+                let mut graph = if options.orphans {
+                    Graph::from_index(&index)
+                        .orphans()
+                        .subset(|note| labels.matches(&note.tags))
+                } else {
+                    Graph::filtered(&index, labels)
+                };
+                if let Some(center) = &options.center {
+                    graph = graph
+                        .neighborhood(
+                            center,
+                            options.depth.unwrap_or(1) as usize,
+                            options.limit.map_or(usize::MAX, |n| n as usize),
+                        )
+                        .ok_or_else(|| {
+                            Failure::io(format!("center not in filtered graph: {center}"))
+                        })?;
+                }
+                let unresolved = if options.unresolved {
+                    Some(link_issues(&index, graph.nodes.iter().copied(), true)?)
+                } else {
+                    None
+                };
+                let (mut data, mut lines) = graph_report(graph);
+                if let Some((issues, rows)) = unresolved {
+                    lines.push(format!("Unresolved ({}):", issues.len()));
+                    lines.extend(rows);
+                    data["unresolved"] = Value::Array(issues);
+                }
+                return Ok((data, lines));
             }
             if command == Command::Tui {
                 tui::run(
@@ -251,6 +321,25 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
             }
             Ok(document_report(documents))
         }
+        Command::ImportBibtex => unreachable!("import handled above"),
+        Command::Bibliography => {
+            let mut entries = Vec::new();
+            let mut skipped = Vec::new();
+            for doc in index.documents(Filter::default()) {
+                if let Some(line) = doc.metadata.as_ref().and_then(|fields| {
+                    bibliography::entry(fields, entries.len() + 1, options.bibtex)
+                }) {
+                    entries.push(line);
+                } else {
+                    skipped.push(&doc.path);
+                }
+            }
+            let format = if options.bibtex { "bibtex" } else { "markdown" };
+            Ok((
+                json!({"entries":entries,"format":format,"skipped":skipped}),
+                entries,
+            ))
+        }
         Command::Duplicates => {
             let report = igneous_core::duplicates::candidates(&index);
             let mut groups = Vec::new();
@@ -274,6 +363,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
         Command::Related => related_report(
             &index,
             options.operand.as_deref().expect("related requires PATH"),
+            options.weights,
         ),
         Command::CheckLinks => check_links(&index, options.operand.as_deref()),
         Command::Inspect | Command::Validate => {
@@ -325,13 +415,14 @@ fn graph_report(graph: Graph<'_>) -> Report {
     (json!({"nodes":nodes,"edges":edges}), lines)
 }
 
-fn related_report(index: &Index, path: &str) -> Result<Report, Failure> {
-    let related =
-        related::rank(index, path).ok_or_else(|| Failure::io(format!("note not found: {path}")))?;
+fn related_report(index: &Index, path: &str, weights: Option<[u8; 4]>) -> Result<Report, Failure> {
+    let related = related::weighted(index, path, weights.unwrap_or([2, 1, 1, 0]))
+        .ok_or_else(|| Failure::io(format!("note not found: {path}")))?;
     let mut lines = vec![format!("Related notes for {path}:")];
     let rows: Vec<_> = related
         .iter()
-        .map(|note| {
+        .map(|row| {
+            let note = &row.note;
             let mut reasons = Vec::new();
             if note.outgoing {
                 reasons.push("outgoing link".into());
@@ -342,25 +433,64 @@ fn related_report(index: &Index, path: &str) -> Result<Report, Failure> {
             if !note.shared_tags.is_empty() {
                 reasons.push(format!("shared tags: {}", note.shared_tags.join(", ")));
             }
+            if let Some(w) = weights {
+                reasons.push(format!(
+                    "weights {w:?}, broad tags [{}], references [{}]",
+                    row.broad_tags.join(", "),
+                    row.shared_references.join(", ")
+                ));
+            }
             lines.push(format!(
                 "  {} ({}): {}",
                 note.path,
                 note.score,
                 reasons.join("; ")
             ));
-            json!({
+            let mut data = json!({
                 "path":note.path,
                 "score":note.score,
                 "shared_tags":note.shared_tags,
                 "outgoing":note.outgoing,
                 "incoming":note.incoming
-            })
+            });
+            if let Some(w) = weights {
+                data["broad_tags"] = json!(row.broad_tags);
+                data["shared_references"] = json!(row.shared_references);
+                data["weights"] = json!(w);
+            }
+            data
         })
         .collect();
     if rows.is_empty() {
         lines.push("  (no suggestions)".into());
     }
     Ok((json!({"source":path,"related":rows}), lines))
+}
+
+fn rename_plan(workspace: &Workspace, from: &str, to: &str) -> Result<Report, Failure> {
+    use igneous_core::links::{Problem, Target};
+    fn resolution(target: &Result<Target, Problem>) -> Value {
+        match target {
+            Ok(t) => json!({"path":t.path,"line":t.heading_line}),
+            Err(e) => json!({"code":e.code()}),
+        }
+    }
+    let impacts = Index::rename_plan(workspace, from, to).map_err(Failure::io)?;
+    let mut lines = vec![format!(
+        "Preview only: {from} -> {to}. Changed or unresolved links: {}",
+        impacts.len()
+    )];
+    let mut links = Vec::new();
+    for impact in impacts {
+        let before = resolution(&impact.before);
+        let after = resolution(&impact.after);
+        lines.push(format!(
+            "{}:{} {}  {before} -> {after}",
+            impact.source, impact.line, impact.destination
+        ));
+        links.push(json!({"path":impact.source,"line":impact.line,"destination":impact.destination,"before":before,"after":after}));
+    }
+    Ok((json!({"from":from,"to":to,"links":links}), lines))
 }
 
 fn exceeds_link_issue_limit(rows: usize, text_bytes: usize) -> bool {
@@ -375,16 +505,11 @@ fn check_links_output_limits() {
     assert!(exceeds_link_issue_limit(100_000, 16_777_217));
 }
 
-fn check_links(index: &Index, path: Option<&str>) -> Result<Report, Failure> {
-    let mut documents = index
-        .documents(Filter::default())
-        .filter(|doc| path.is_none_or(|path| doc.path == path))
-        .peekable();
-    if let Some(path) = path {
-        if documents.peek().is_none() {
-            return Err(Failure::io(format!("note not found: {path}")));
-        }
-    }
+fn link_issues<'a>(
+    index: &Index,
+    documents: impl Iterator<Item = &'a Document>,
+    graph: bool,
+) -> Result<(Vec<Value>, Vec<String>), Failure> {
     let mut issues = Vec::new();
     let mut lines = Vec::new();
     let mut bytes = 0;
@@ -400,12 +525,33 @@ fn check_links(index: &Index, path: Option<&str>) -> Result<Report, Failure> {
                 "path": link.source, "line": link.line,
                 "destination": link.destination, "code": code,
             }));
-            lines.push(format!(
-                "{}:{}: {code}: {}",
-                link.source, link.line, link.destination
-            ));
+            lines.push(if graph {
+                format!(
+                    "  {}:{} -?> {} [{code}]",
+                    link.source, link.line, link.destination
+                )
+            } else {
+                format!(
+                    "{}:{}: {code}: {}",
+                    link.source, link.line, link.destination
+                )
+            });
         }
     }
+    Ok((issues, lines))
+}
+
+fn check_links(index: &Index, path: Option<&str>) -> Result<Report, Failure> {
+    let mut documents = index
+        .documents(Filter::default())
+        .filter(|doc| path.is_none_or(|path| doc.path == path))
+        .peekable();
+    if let Some(path) = path {
+        if documents.peek().is_none() {
+            return Err(Failure::io(format!("note not found: {path}")));
+        }
+    }
+    let (issues, lines) = link_issues(index, documents, false)?;
     let data = json!({"issues":issues});
     if lines.is_empty() {
         Ok((data, vec!["No unresolved local links.".into()]))

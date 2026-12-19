@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, io};
 
 use crate::labels::{self, Filter};
-use crate::links::{Links, ParsedNote};
+use crate::links::{Links, ParsedNote, RenameImpact};
 use crate::metadata::{self, Metadata, Value};
 use crate::workspace::{read_document, Workspace};
 
@@ -45,6 +45,78 @@ pub struct Index {
 impl Index {
     /// Build a fresh snapshot without touching source files or retaining their bodies.
     pub fn build(workspace: &Workspace, exclusions: &[PathBuf]) -> io::Result<Self> {
+        Self::scan(workspace, exclusions).map(|(index, _)| index)
+    }
+
+    /// Simulate a change in the set of note paths, keeping source bytes fixed.
+    /// Return changed resolutions and all unresolved references requiring review.
+    /// No path is reserved; a subsequent scan may return a different plan.
+    pub fn rename_plan(
+        workspace: &Workspace,
+        from: &str,
+        to: &str,
+    ) -> io::Result<Vec<RenameImpact>> {
+        workspace.check_rename_destination(to)?;
+        let (original, mut notes) = Self::scan(workspace, &[])?;
+        if let Some(error) = original
+            .diagnostics
+            .iter()
+            .find(|e| !e.warning || e.code == "unrepresentable_path")
+        {
+            return Err(io::Error::other(format!(
+                "{}: {}",
+                error.path, error.message
+            )));
+        }
+        let moved = notes
+            .remove(from)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "source is not indexed"))?;
+        if notes.insert(to.to_owned(), moved).is_some() {
+            return Err(io::Error::other("destination already indexed"));
+        }
+        let projected = Links::build(&notes);
+        let mut changes = Vec::new();
+        let mut bytes = 0usize;
+        for note in original.documents {
+            let source = note.path.as_str();
+            let current = original.links.outgoing(source);
+            let future = projected.outgoing(if source == from { to } else { source });
+            if current.len() != future.len() {
+                return Err(io::Error::other("link scope changed during projection"));
+            }
+            for (old, new) in current.iter().zip(future) {
+                if old.line != new.line || old.destination != new.destination {
+                    return Err(io::Error::other("link order changed during projection"));
+                }
+                if old.target.is_ok() && old.target == new.target {
+                    continue;
+                }
+                bytes += source.len()
+                    + old.destination.len()
+                    + [&old.target, &new.target]
+                        .into_iter()
+                        .filter_map(|t| t.as_ref().ok())
+                        .map(|t| t.path.len())
+                        .sum::<usize>();
+                if changes.len() >= 100_000 || bytes > 16 * 1024 * 1024 {
+                    return Err(io::Error::other("rename preview exceeds output limit"));
+                }
+                changes.push(RenameImpact {
+                    source: source.to_owned(),
+                    line: old.line,
+                    destination: old.destination.clone(),
+                    before: old.target.clone(),
+                    after: new.target.clone(),
+                });
+            }
+        }
+        Ok(changes)
+    }
+
+    fn scan(
+        workspace: &Workspace,
+        exclusions: &[PathBuf],
+    ) -> io::Result<(Self, BTreeMap<String, ParsedNote>)> {
         let root = workspace.open()?;
         let discovered = workspace.discover_from(&root, exclusions, true)?;
         let mut index = Self::default();
@@ -113,7 +185,7 @@ impl Index {
                     b.code,
                 ))
         });
-        Ok(index)
+        Ok((index, notes))
     }
 
     fn decode(&mut self, document: &mut Document, bytes: &[u8]) {

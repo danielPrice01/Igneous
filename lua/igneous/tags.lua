@@ -126,7 +126,7 @@ local function position(source, offset)
   return row, offset - last_line
 end
 
-local function apply(state, source, edit, newline, empty)
+local function valid_edit(source, edit)
   if
     type(edit) ~= "table"
     or type(edit.start) ~= "number"
@@ -138,8 +138,12 @@ local function apply(state, source, edit, newline, empty)
     or edit["end"] % 1 ~= 0
     or type(edit.replacement) ~= "string"
   then
-    return nil, "tag helper returned an invalid edit"
+    return false
   end
+  return true
+end
+
+local function apply(state, source, edit, newline, empty)
   local start_row, start_col = position(source, edit.start)
   local end_row, end_col = position(source, edit["end"])
   local replacement = vim.split(edit.replacement, newline, { plain = true })
@@ -188,13 +192,7 @@ local function plan(executable, request, done)
   )
 end
 
---- Replace tags in a clean, saved buffer after checking its on-disk snapshot.
---- Callback receives true on edit, false on no-op, or nil and an error message.
----@param buf integer
----@param executable string
----@param json_args string
----@param done fun(changed: boolean?, err: string?)
-function M.edit(buf, executable, json_args, done)
+local function prepare(buf, executable, json_args, done)
   buf = buf == 0 and api.nvim_get_current_buf() or buf
   if pending[buf] then
     done(nil, "a tag edit is already running for the buffer")
@@ -303,12 +301,26 @@ function M.edit(buf, executable, json_args, done)
               finish(nil, "note changed on disk; reload it before editing tags")
             elseif edit == vim.NIL then
               finish(false)
+            elseif not valid_edit(source, edit) then
+              finish(nil, "tag helper returned an invalid edit")
             else
-              local changed, apply_error = apply(state, source, edit, newline, empty)
-              if changed then
-                protect_write(buf, name, stat, bytes)
-              end
-              finish(changed, apply_error)
+              finish({
+                diff = vim.fn.strtrans(name)
+                  .. "\n- "
+                  .. vim.fn.strtrans(source:sub(edit.start + 1, edit["end"]))
+                  .. "\n+ "
+                  .. vim.fn.strtrans(edit.replacement),
+                valid = function()
+                  return original(state) and file.same_file(stat, uv.fs_lstat(name))
+                end,
+                commit = function()
+                  local changed, apply_error = apply(state, source, edit, newline, empty)
+                  if changed then
+                    protect_write(buf, name, stat, bytes)
+                  end
+                  return changed, apply_error
+                end,
+              })
             end
           end)
           if started and pending[buf] == state then
@@ -328,6 +340,93 @@ function M.edit(buf, executable, json_args, done)
       )
     end)
   )
+end
+
+--- Replace tags in a clean, saved buffer after checking its on-disk snapshot.
+--- Callback receives true on edit, false on no-op, or nil and an error message.
+---@param buf integer
+---@param executable string
+---@param json_args string
+---@param done fun(changed: boolean?, err: string?)
+function M.edit(buf, executable, json_args, done)
+  prepare(buf, executable, json_args, function(change, err)
+    if not change then
+      done(change, err)
+      return
+    end
+    done(change.commit())
+  end)
+end
+
+--- Preview an explicit list of saved Markdown buffers before changing any.
+function M.bulk(args, executable, eligible)
+  local function report(message)
+    vim.notify("Igneous: " .. message)
+  end
+  local ids, json = args:match("^([0-9,]+)%s+(.+)$")
+  if not ids or #args > header_limit then
+    return report("use :IgneousBulkTags 1,2 JSON_ARRAY (64 KiB maximum)")
+  end
+  local buffers, seen = {}, {}
+  for id in vim.gsplit(ids, ",", { plain = true }) do
+    local buf = tonumber(id)
+    if not buf or buf < 1 or buf > 2147483647 or seen[buf] or #buffers >= 8 then
+      return report("choose up to eight distinct positive buffer numbers")
+    end
+    if not eligible(buf) then
+      return report("choose loaded Markdown buffers")
+    end
+    buffers[#buffers + 1] = buf
+    seen[buf] = true
+  end
+  local generation = pending
+  local changes, preview = {}, {}
+  local function confirm()
+    if #changes == 0 then
+      return report("tags already match")
+    end
+    for _, change in ipairs(changes) do
+      if not change.valid() then
+        return report("a note changed before preview")
+      end
+    end
+    local choice =
+      vim.fn.confirm("Replace tags in these buffers?\n" .. table.concat(preview, "\n"), "&Cancel\n&Apply", 1)
+    if generation ~= pending or choice ~= 2 then
+      return report("bulk tag edit canceled")
+    end
+    for _, change in ipairs(changes) do
+      if not change.valid() then
+        return report("a note changed during preview")
+      end
+    end
+    for i, change in ipairs(changes) do
+      if generation ~= pending or not change.valid() or not change.commit() then
+        return report(("%d applied before failure. Undo each changed buffer before retrying."):format(i - 1))
+      end
+    end
+    report(("%d applied. Review and save each buffer individually."):format(#changes))
+  end
+  local function next_buffer(i)
+    if i > #buffers then
+      return confirm()
+    end
+    local buf = buffers[i]
+    if not eligible(buf) then
+      return report("a buffer changed before preview")
+    end
+    prepare(buf, executable, json, function(change, err)
+      if err then
+        return report(err)
+      end
+      if change then
+        changes[#changes + 1] = change
+        preview[#preview + 1] = ("%d %s"):format(buf, change.diff)
+      end
+      next_buffer(i + 1)
+    end)
+  end
+  next_buffer(1)
 end
 
 --- Cancel outstanding previews and prevent edits after plugin teardown.

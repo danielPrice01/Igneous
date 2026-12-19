@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("infra", "contracts", "nvim", "rust", "lua", "editor", "backend", "parity", "tags", "graph", "follow", "completion", "picker", "tui")
+CHECKS = ("infra", "contracts", "nvim", "rust", "lua", "editor", "backend", "parity", "tags", "graph", "follow", "completion", "picker", "library", "tui")
 OWNER_TESTS = {
     "navigation": "owner_navigation.lua",
     "editing": "owner_editing.lua",
@@ -37,6 +37,8 @@ RUST_TESTS = {
     "C06": ("links",),
     "C08": ("graph",),
     "C09": ("related",),
+    "C10": ("cli",),
+    "E07": ("cli",),
     "D01": ("search",),
     "D02": ("grep",),
     "D03": ("labels",),
@@ -44,8 +46,15 @@ RUST_TESTS = {
     "D05": ("links",),
     "D06": ("links",),
     "D07": ("links",),
+    "C11": ("cli",),
+    "C12": ("cli",),
+    "C13": ("cli",),
+    "F07": ("cli",),
     "D11": ("cli",),
+    "D12": ("cli",),
     "E05": ("cli",),
+    "E06": ("cli",),
+    "E08": ("cli",),
     "E01": ("cli",),
     "E02": ("cli",),
     "E03": ("cli",),
@@ -66,6 +75,7 @@ EDITOR_TESTS = {
     "A06": "phase5/heading_folds.lua",
     "A07": "phase6/checkbox.lua",
     "A09": "phase6/toc.lua",
+    "A10": "phase6/mermaid.lua",
 }
 
 
@@ -196,6 +206,12 @@ def run(selector, directory, feature):
         check(sys.executable, "-I", ROOT / "tests/test_packaging.py")
     elif selector == "contracts":
         check(sys.executable, "-I", ROOT / "tests/test_contract_examples.py")
+    elif selector == "library":
+        backend, env = build_backend(directory)
+        check("cargo", "build", "--offline", "--locked", "-p", "igneous", env=env)
+        cli = backend.with_name("igneous.exe" if os.name == "nt" else "igneous")
+        headless(ROOT / "tests/phase6/library.lua", directory, ROOT, backend, cli,
+                 *([feature] if feature else []))
     elif selector == "editor":
         tests = [EDITOR_TESTS[feature]] if feature else list(EDITOR_TESTS.values())
         for test in tests:
@@ -241,6 +257,15 @@ def run(selector, directory, feature):
             navigation_workspace.mkdir()
             headless(ROOT / "tests/phase3/graph_navigation.lua", navigation_workspace, ROOT, executable)
             return
+        if feature in (None, "E04", "A08"):
+            check("cargo", "build", "--offline", "--locked", "-p", "igneous", env=env)
+            cli = executable.with_name("igneous.exe" if os.name == "nt" else "igneous")
+            for case, test in (("E04", "pdf"), ("A08", "image")):
+                if feature in (None, case):
+                    with tempfile.TemporaryDirectory(dir=directory) as notes:
+                        headless(ROOT / f"tests/phase6/{test}.lua", Path(notes), ROOT, executable, cli)
+            if feature:
+                return
         if feature == "B07":
             headless(ROOT / "tests/phase4/workspace_switch.lua", workspace, ROOT, executable)
             return
@@ -257,6 +282,13 @@ def run(selector, directory, feature):
     elif selector in ("tags", "tui"):
         target = directory / "target"
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(target)}
+        if selector == "tui" and feature:
+            check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--test", "media", env=env)
+            check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--bin", "igneous", "media_", env=env)
+            if os.name == "posix":
+                check("cargo", "build", "--offline", "--locked", "-p", "igneous", env=env)
+                check(sys.executable, "-I", ROOT / "tests/phase3/tui_terminal.py", target / "debug/igneous", "--media-only")
+            return
         if selector == "tui":
             check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--test", "cli", "tui_", env=env)
             check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--bin", "igneous",
@@ -273,7 +305,10 @@ def run(selector, directory, feature):
             check(sys.executable, "-I", ROOT / "tests/phase3/tui_terminal.py", executable,
                   "--backend", target / "debug" / "igneous-backend")
         else:
-            headless(ROOT / "tests/phase2/tags.lua", directory, executable)
+            if not feature:
+                headless(ROOT / "tests/phase2/tags.lua", directory, executable)
+            with tempfile.TemporaryDirectory(dir=directory) as bulk:
+                headless(ROOT / "tests/phase6/bulk_tags.lua", Path(bulk), executable)
     elif selector == "rust":
         env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(directory / "target")}
         if feature:
@@ -281,12 +316,18 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "picker_reuses", env=env)
                 return
             targets = [arg for name in RUST_TESTS[feature] for arg in ("--test", name)]
-            package = "igneous" if feature in ("B07", "B09", "D11", "E01", "E02", "E03", "E05", "F01", "G04", "G05", "G06") else "igneous-core"
+            package = "igneous" if feature in ("C10", "E07", "C11", "C12", "C13", "F07", "B07", "B09", "D11", "D12", "E01", "E02", "E03", "E05", "E06", "E08", "F01", "G04", "G05", "G06") else "igneous-core"
             test_filter = {
+                "C10": "weighted_papers", "E07": "weighted_papers",
+                "C11": "graph_orphans_", "C12": "graph_neighborhood_",
+                "C13": "graph_unresolved_", "F07": "graph_",
                 "B07": "same_relative_note_stays_isolated",
                 "B09": "templates_",
                 "D11": "check_links_",
+                "D12": "rename_plan_",
                 "E05": "duplicates_",
+                "E06": "bibliography_",
+                "E08": "bibliography_",
                 "E01": "research_template_",
                 "E02": "research_status_",
                 "E03": "research_provenance_",
@@ -343,14 +384,20 @@ def main():
     os.environ.pop("IGNEOUS_CONFIG", None)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("selector", nargs="?", choices=("all", *CHECKS, "owner"), default="all")
-    parser.add_argument("feature", nargs="?", help="optional feature ID for backend, editor, picker, rust or owner profile")
+    parser.add_argument("feature", nargs="?", help="optional feature ID for backend, editor, library, picker, tags, tui, rust or owner profile")
     args = parser.parse_args()
     if args.feature:
-        if args.selector not in {"backend", "editor", "rust", "owner", "picker"}:
-            parser.error("a second argument is only valid with backend, editor, picker, rust or owner")
+        if args.selector not in {"backend", "editor", "rust", "owner", "picker", "tui", "library", "tags"}:
+            parser.error("a second argument is only valid with backend, editor, library, picker, tags, tui, rust or owner")
+        if args.selector == "tags" and args.feature != "B11":
+            parser.error("no tag test for this feature")
+        if args.selector == "library" and args.feature not in {"D08", "D09", "B12"}:
+            parser.error(f"no library test for {args.feature}")
         if args.selector == "picker" and args.feature != "D10":
             parser.error(f"no picker test for {args.feature}")
-        if args.selector == "backend" and args.feature != "B07":
+        if args.selector == "tui" and args.feature not in {"F05", "F06"}:
+            parser.error(f"no TUI test for {args.feature}")
+        if args.selector == "backend" and args.feature not in {"B07", "E04", "A08"}:
             parser.error(f"no backend test for {args.feature}")
         if args.selector == "editor" and args.feature not in EDITOR_TESTS:
             parser.error(f"no editor test for {args.feature}")

@@ -14,7 +14,8 @@ use igneous_core::index::{Document, Index};
 use igneous_core::metadata_sort::MetadataSort;
 use igneous_core::workspace::Workspace;
 
-use crate::{graph_matrix::Matrix, handoff};
+use crate::{graph_matrix::Matrix, handoff, media::Kitty};
+use igneous_core::preview::{self, Block};
 
 const PREVIEW_BYTES: u16 = 16 * 1024;
 const LABEL_COLORS: [Color; 6] = [
@@ -37,6 +38,7 @@ const LIGHT_BACKGROUND: [Color; 6] = [
 
 struct Screen {
     output: Stdout,
+    painted: Option<Kitty>,
     #[cfg(windows)]
     console_modes: [(u32, crossterm_winapi::ConsoleMode); 2],
 }
@@ -54,6 +56,7 @@ impl Screen {
         terminal::enable_raw_mode()?;
         let mut screen = Self {
             output: io::stdout(),
+            painted: None,
             #[cfg(windows)]
             console_modes,
         };
@@ -64,6 +67,9 @@ impl Screen {
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        if let Some(kitty) = self.painted.take() {
+            let _ = kitty.clear(&mut self.output);
+        }
         let _ = execute!(self.output, ResetColor, Show, LeaveAlternateScreen);
         #[cfg(unix)]
         let _ = terminal::disable_raw_mode();
@@ -155,6 +161,10 @@ impl<'a> View<'a> {
 struct Preview {
     path: String,
     source: String,
+    hints: preview::Preview,
+    reader: bool,
+    image: Option<usize>,
+    png: Option<Vec<u8>>,
     offset: usize,
 }
 
@@ -172,6 +182,10 @@ impl Preview {
         };
         Self {
             path: path.into(),
+            hints: preview::analyze(&source),
+            reader: false,
+            image: None,
+            png: None,
             source,
             offset: 0,
         }
@@ -205,12 +219,27 @@ pub fn run(
     loop {
         let view = scope.as_ref().unwrap_or(&base);
         let nodes = browser.displayed_nodes(view);
+        if let Some(kitty) = screen.painted.take() {
+            kitty.clear(&mut screen.output)?;
+        }
         browser.draw(
             &mut screen.output,
             view,
             dimensions,
             use_color.then_some(colors),
         )?;
+        if let Some(bytes) = browser.preview.as_ref().and_then(|p| p.png.as_deref()) {
+            let (w, h) = dimensions;
+            if w >= 18 && h >= 6 {
+                if let Some(kitty) = Kitty::detect() {
+                    screen.painted = Some(kitty);
+                    queue!(screen.output, MoveTo(0, 2))?;
+                    kitty.paint(&mut screen.output, bytes, w - 1, h - 3)?;
+                    screen.output.flush()?;
+                }
+            }
+        }
+
         loop {
             #[cfg(unix)]
             if let Some(signal) = interrupts.pending().next() {
@@ -292,7 +321,7 @@ pub fn run(
                             Err(message) => browser.status = Some(message.into()),
                         }
                     } else {
-                        browser.input(key.code, workspace, view);
+                        browser.input(key.code, workspace, view, use_color);
                     }
                     break;
                 }
@@ -375,10 +404,28 @@ impl Browser {
             .unwrap_or(0);
     }
 
-    fn input(&mut self, key: KeyCode, workspace: &Workspace, view: &View<'_>) {
+    fn input(&mut self, key: KeyCode, workspace: &Workspace, view: &View<'_>, use_color: bool) {
         if let Some(preview) = &mut self.preview {
             match key {
                 KeyCode::Esc => self.preview = None,
+                KeyCode::Char('r') => {
+                    preview.reader = !preview.reader;
+                    preview.image = None;
+                    preview.png = None;
+                }
+                KeyCode::Char('i') => {
+                    let next = preview.image.map_or(0, |i| i + 1);
+                    preview.png = None;
+                    preview.image = None;
+                    if let Some((_, dest)) = preview.hints.images.get(next) {
+                        preview.image = Some(next);
+                        if use_color && Kitty::detect().is_some() {
+                            preview.png = preview::png(workspace, &preview.path, dest);
+                        }
+                    } else if next == 0 {
+                        self.status = Some("No Markdown images in preview".into());
+                    }
+                }
                 KeyCode::Down | KeyCode::Char('j') => {
                     preview.offset =
                         (preview.offset + 1).min(preview.source.lines().count().saturating_sub(1));
@@ -483,19 +530,46 @@ impl Browser {
                 output,
                 width,
                 0,
-                &format!("Preview: {}", preview.path),
+                &format!(
+                    "{}: {}",
+                    if preview.reader { "Reader" } else { "Preview" },
+                    preview.path
+                ),
                 None,
             )?;
-            for (line, text) in (1..height - 1).zip(preview.source.lines().skip(preview.offset)) {
-                row(output, width, line, text, None)?;
+            if let Some(i) = preview.image {
+                let (line, dest) = &preview.hints.images[i];
+                let label = if preview.png.is_some() {
+                    "PNG"
+                } else {
+                    "text only"
+                };
+                row(
+                    output,
+                    width,
+                    1,
+                    &format!("{label} line {line}: {dest}"),
+                    None,
+                )?;
+            } else {
+                for (line, (index, text)) in
+                    (1..height - 1).zip(preview.source.lines().enumerate().skip(preview.offset))
+                {
+                    if preview.reader {
+                        let (formatted, color) = reader_line(text, preview.hints.rows[index]);
+                        row(output, width, line, &formatted, colors.and(color))?;
+                    } else {
+                        row(output, width, line, text, None)?;
+                    }
+                }
             }
             row(
                 output,
                 width,
                 height - 1,
-                self.status
-                    .as_deref()
-                    .unwrap_or("j/k scroll  Esc back  o open  q quit"),
+                self.status.as_deref().unwrap_or(
+                    "r reader/source  i images/text  j/k scroll  Esc back  o open  q quit",
+                ),
                 None,
             )?;
             return output.flush();
@@ -658,4 +732,24 @@ fn terminal_text(text: &str, width: u16) -> String {
         }
     }
     clipped
+}
+
+fn reader_line(text: &str, block: Block) -> (String, Option<Color>) {
+    match block {
+        Block::Heading => (
+            format!("> {}", text.trim_start_matches('#').trim_start()),
+            Some(Color::Cyan),
+        ),
+        Block::Metadata => (format!(". {text}"), Some(Color::DarkGrey)),
+        Block::Table => (format!(": {text}"), Some(Color::Yellow)),
+        Block::Code => (format!("| {text}"), Some(Color::Green)),
+        Block::Math => {
+            let math = text
+                .strip_prefix('$')
+                .and_then(|s| s.strip_suffix('$'))
+                .unwrap_or(text);
+            (format!("= {math}"), Some(Color::Magenta))
+        }
+        Block::Text => (text.into(), None),
+    }
 }

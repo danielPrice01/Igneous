@@ -1,6 +1,7 @@
 """Unix PTY smoke test: python3 tests/phase3/tui_terminal.py /absolute/igneous."""
 
 import argparse
+import base64
 from contextlib import contextmanager
 import errno
 import json
@@ -121,16 +122,20 @@ class Terminal:
 
 
 @contextmanager
-def launch(binary, workspace, *filters, config=None, explicit=None, theme=None, no_color=False):
+def launch(binary, workspace, *filters, config=None, explicit=None, theme=None, no_color=False, graphics=None):
     master, slave = os.openpty()
     try:
         terminal = Terminal(master)
         terminal.resize(24, 100)
         env = {**os.environ, "TERM": "xterm-256color"}
+        env.pop("NO_COLOR", None)
+        if graphics is not None:
+            for key in ("IGNEOUS_KITTY_TMUX", "TMUX", "KITTY_WINDOW_ID", "NO_COLOR"):
+                env.pop(key, None)
+            env.update(graphics)
         env.pop("IGNEOUS_CONFIG", None)
         if config is not None:
             env["IGNEOUS_CONFIG"] = str(config)
-        env.pop("NO_COLOR", None)
         env.pop("IGNEOUS_THEME", None)
         if theme is not None:
             env["IGNEOUS_THEME"] = theme
@@ -138,7 +143,7 @@ def launch(binary, workspace, *filters, config=None, explicit=None, theme=None, 
             env["NO_COLOR"] = "1"
         override = ["--workspace", explicit] if explicit is not None else []
         terminal.process = subprocess.Popen(
-            [binary, *override, "tui", *(["--no-color"] if theme is None else []), *filters],
+            [binary, *override, "tui", *(["--no-color"] if theme is None and graphics is None else []), *filters],
             cwd=workspace,
             env=env,
             stdin=slave,
@@ -398,10 +403,40 @@ def check_configured_workspace(binary, workspace):
     assert config.read_text(encoding="utf-8") == text
 
 
+def check_media(binary, workspace):
+    data = b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"
+    (workspace / "test.png").write_bytes(base64.b64decode(data))
+    (workspace / "a.md").write_text(
+        "# Heading\n\n```lua\nprint(1)\n```\n\n$x^2$\n\n| H |\n|---|\n| C |\n\n![img](test.png)\n",
+        encoding="utf-8",
+    )
+    for env, prefix in [
+        ({}, None),
+        ({"TERM": "xterm-kitty"}, b"\x1b_Ga=T"),
+        ({"TMUX": "test", "TERM": "xterm-kitty"}, None),
+        ({"TMUX": "test", "IGNEOUS_KITTY_TMUX": "1"}, b"\x1bPtmux;\x1b\x1b_Ga=T"),
+    ]:
+        with launch(binary, workspace, graphics=env) as term:
+            term.expect("list", b"a.md")
+            term.expect("preview", b"# Heading", after=term.send(b"\r"))
+            term.expect("reader", b"Reader:", b"> Heading", b"| print(1)", b"= x^2", b": | C |", after=term.send(b"r"))
+            start = term.send(b"i")
+            if prefix:
+                term.expect("graphics", prefix, data, after=start)
+                after = term.checkpoint()
+                term.resize(4, 16)
+                term.expect("resize cleanup", b"a=d,d=I", b"Terminal too", after=after)
+            else:
+                term.expect("fallback", b"test.png", b"text only", after=start)
+                assert b"\x1b_G" not in term.output
+            term.expect_clean_exit(b"q")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="absolute path to the igneous binary")
     parser.add_argument("--backend", type=Path, help="also compare the real Neovim graph in both arrow modes")
+    parser.add_argument("--media-only", action="store_true", help="only test reader and image preview")
     parser.add_argument("--metadata-sort-only", action="store_true", help="only test document list sorting")
     args = parser.parse_args()
     if os.name != "posix":
@@ -415,6 +450,11 @@ def main():
     ):
         parser.error("--backend must be an absolute path to an existing executable")
 
+    if not args.metadata_sort_only:
+        with tempfile.TemporaryDirectory(prefix="igneous-media-") as media:
+            check_media(args.binary, Path(media))
+        if args.media_only:
+            return
     with tempfile.TemporaryDirectory(prefix="igneous-tui-sort-") as directory:
         sort_workspace = Path(directory)
         (sort_workspace / ".igneous").mkdir()

@@ -58,8 +58,9 @@ class ContractExamples(unittest.TestCase):
         self.assertIn("tui", commands)
         expected = ["igneous --version", "igneous --help", "igneous COMMAND --help"]
         sort = " [--sort-by FIELD [--descending]]"
-        arguments = {"inspect": " PATH", "related": " PATH", "validate": " [PATH]", "search": " QUERY",
+        arguments = {"inspect": " PATH", "related": " PATH [--weights L,S,B,C]", "validate": " [PATH]", "search": " QUERY",
                      "grep": " TEXT", "new": " TEMPLATE [--] PATH", "check-links": " [PATH]",
+                     "rename-plan": " [--] FROM TO", "bibliography": " [--bibtex]", "import-bibtex": " TEXT",
                      "tui": f" [FILTER ...]{sort} [--no-color] [--editor EXE] [--nvim-server ADDR]"}
         for command in commands:
             prefix = "igneous [--workspace DIR]"
@@ -68,6 +69,8 @@ class ContractExamples(unittest.TestCase):
             suffix = arguments.get(command, "")
             if command in {"list", "search", "grep", "graph"}:
                 suffix += " [FILTER ...]"
+            if command == "graph":
+                suffix += " [--orphans | --center PATH [--depth N] [--limit N]] [--unresolved]"
             if command == "list":
                 suffix += sort
             expected.append(f"{prefix} {command}{suffix}")

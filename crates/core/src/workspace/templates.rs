@@ -16,6 +16,22 @@ pub(super) fn valid_name(name: &str) -> bool {
 }
 
 impl Workspace {
+    /// Check a literal workspace-relative path against portable component
+    /// rules, reserved directories and configured exclusions. Opening the
+    /// file still requires separate symlink and identity checks.
+    pub fn portable_path(&self, path: &str) -> bool {
+        let relative = Path::new(path);
+        path.split('/').all(portable_component)
+            && !self.exclusions.iter().any(|excluded| {
+                let mut parts = relative.components();
+                excluded.components().all(|excluded| {
+                    parts
+                        .next()
+                        .is_some_and(|part| names_match(part.as_os_str(), excluded.as_os_str()))
+                })
+            })
+    }
+
     /// Create a new Markdown note from a named literal template in the shared
     /// configuration. `path` is a slash-separated workspace-relative identifier.
     /// The parent must already exist. Existing entries are never replaced.
@@ -26,30 +42,35 @@ impl Workspace {
                 format!("unknown template: {template}"),
             )
         })?;
+        let (directory, name) = self.note_destination(path)?;
+        write_new(&directory, name, source.as_bytes())
+            .map_err(|error| at_path(&self.root.join(path), error))
+    }
+
+    pub(crate) fn check_rename_destination(&self, path: &str) -> io::Result<()> {
+        let (directory, name) = self.note_destination(path)?;
+        match directory.symlink_metadata(name) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(io::Error::new(
+                ErrorKind::AlreadyExists,
+                "destination already exists",
+            )),
+        }
+    }
+
+    fn note_destination<'a>(&self, path: &'a str) -> io::Result<(Dir, &'a OsStr)> {
         let relative = Path::new(path);
-        if !path.split('/').all(portable_component)
+        if !self.portable_path(path)
             || !relative
                 .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-            || self.exclusions.iter().any(|excluded| {
-                let mut parts = relative.components();
-                excluded.components().all(|excluded| {
-                    parts
-                        .next()
-                        .is_some_and(|part| names_match(part.as_os_str(), excluded.as_os_str()))
-                })
-            })
         {
             return Err(invalid_path());
         }
         let (Some(parent), Some(name)) = (relative.parent(), relative.file_name()) else {
             return Err(invalid_path());
         };
-        self.publish_template(parent, name, source.as_bytes())
-            .map_err(|error| at_path(&self.root.join(relative), error))
-    }
-
-    fn publish_template(&self, parent: &Path, name: &OsStr, source: &[u8]) -> io::Result<()> {
         let mut directory = self.open()?;
         let mut exclusions: Vec<_> = self
             .exclusions
@@ -89,7 +110,7 @@ impl Workspace {
                 }
             }
         }
-        write_new(&directory, name, source)
+        Ok((directory, name))
     }
 }
 

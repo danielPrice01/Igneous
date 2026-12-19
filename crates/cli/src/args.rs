@@ -13,10 +13,13 @@ pub enum Command {
     Graph,
     Tags,
     Duplicates,
+    Bibliography,
+    ImportBibtex,
     Inspect,
     Related,
     Validate,
     CheckLinks,
+    RenamePlan,
     New,
     Tui,
 }
@@ -55,10 +58,12 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
     (
         Command::Graph,
         "graph",
-        " [FILTER ...]",
+        " [FILTER ...] [--orphans | --center PATH [--depth N] [--limit N]] [--unresolved]",
         "Show documents and directed links",
     ),
     (Command::Duplicates, "duplicates", "", "Show candidate duplicate notes by DOI, identifier or title"),
+    (Command::Bibliography, "bibliography", " [--bibtex]", "Print verified references as Markdown or BibTeX"),
+    (Command::ImportBibtex, "import-bibtex", " TEXT", "Decode one literal @misc record as draft metadata"),
     (Command::Tags, "tags", "", "List distinct labels"),
     (
         Command::Inspect,
@@ -69,7 +74,7 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
     (
         Command::Related,
         "related",
-        " PATH",
+        " PATH [--weights L,S,B,C]",
         "Rank related notes and show the evidence",
     ),
     (
@@ -77,6 +82,12 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
         "validate",
         " [PATH]",
         "Validate one note or the workspace",
+    ),
+    (
+        Command::RenamePlan,
+        "rename-plan",
+        " [--] FROM TO",
+        "Preview link changes without renaming or editing files",
     ),
     (
         Command::CheckLinks,
@@ -117,7 +128,9 @@ pub enum Action {
 pub struct Options {
     /// The command's validated positional path or query, when supplied.
     pub operand: Option<String>,
+    pub weights: Option<[u8; 4]>,
     pub template: Option<String>,
+    pub destination: Option<String>,
     pub all: Vec<String>,
     pub any: Vec<String>,
     pub exclude: Vec<String>,
@@ -126,7 +139,13 @@ pub struct Options {
     pub authors: Vec<String>,
     sort_by: Option<String>,
     descending: bool,
+    pub orphans: bool,
+    pub unresolved: bool,
+    pub center: Option<String>,
+    pub depth: Option<u32>,
+    pub limit: Option<u32>,
     pub no_color: bool,
+    pub bibtex: bool,
     pub editor: Option<OsString>,
     pub nvim_server: Option<OsString>,
 }
@@ -166,11 +185,20 @@ pub fn help(command: Option<Command>) -> String {
             } else {
                 format!("{description}\n\nUsage: igneous [--workspace DIR] [--json] {name}{arguments}\n       igneous {name} --help\n\n{GLOBAL}")
             };
+            if command == Command::RenamePlan {
+                text.push_str("\nFROM and TO are workspace-relative Markdown paths. Use -- before paths beginning with -. TO must be absent with an existing parent. Lists changed or unresolved links. No apply mode.\n");
+            }
             if command == Command::Search {
                 text.push_str("\nQUERY is one nonempty Unicode title or path query. Use -- before a QUERY starting with -.\n");
             }
             if command == Command::Grep {
                 text.push_str("\nTEXT is one nonempty, case-sensitive Unicode literal. Use -- before TEXT starting with -.\n");
+            }
+            if command == Command::Bibliography {
+                text.push_str("\n--bibtex  Print @misc records instead of Markdown list items\n");
+            }
+            if command == Command::ImportBibtex {
+                text.push_str("\nTEXT is one literal @misc entry (at most 16 KiB). Prints JSON without writing files.\n");
             }
             if command == Command::New {
                 text.push_str("\nTEMPLATE names a literal Markdown string under templates in IGNEOUS_CONFIG.\nPATH is a workspace-relative .md path with an existing parent directory.\nUse -- before a PATH starting with -. Existing entries are never replaced.\n");
@@ -182,11 +210,17 @@ pub fn help(command: Option<Command>) -> String {
                 text.push('\n');
                 text.push_str(FILTERS);
             }
+            if command == Command::Graph {
+                text.push_str("\nOptional graph views:\n  --orphans  Only notes without resolved links to or from another workspace note\n  --center PATH  Focus on an exact filtered note path instead of the whole graph\n  --depth N  Positive hop count from center (default: 1)\n  --limit N  Positive node cap including center (default: unlimited)\n  --unresolved  Include unresolved outgoing links separately (default: omitted)\n");
+            }
             if supports_metadata_filters(command) {
                 text.push_str(METADATA_FILTERS);
             }
             if supports_metadata_sort(command) {
                 text.push_str(METADATA_SORT);
+            }
+            if command == Command::Related {
+                text.push_str("\n--weights L,S,B,C  Link, specific tag, broad tag and shared reference weights (0-255 each, default 2,1,1,0)\n");
             }
             if command == Command::Tui {
                 text.push_str(
@@ -194,6 +228,8 @@ pub fn help(command: Option<Command>) -> String {
                      --editor EXE  Choose a vi-compatible executable (default: nvim)\n\
                      --nvim-server ADDR  Use the explicitly selected existing Neovim instance\n\n\
                     Tab switches list/graph; Enter previews, Esc returns.\n\
+                    In preview, r toggles reader formatting and i cycles images or text.\n\
+                    Kitty PNG in tmux requires IGNEOUS_KITTY_TMUX=1 and existing passthrough.\n\
                     j/k or Up/Down moves; h/l or Left/Right scrolls graph links.\n\
                      g toggles label grouping in the graph.\n\
                      m opens the directed matrix; arrows or hjkl move.\n\
@@ -374,6 +410,42 @@ pub fn parse(
                         options.descending = true;
                         continue;
                     }
+                    Some("--orphans") if command == Command::Graph && !options.orphans => {
+                        options.orphans = true;
+                        continue;
+                    }
+                    Some("--unresolved") if command == Command::Graph && !options.unresolved => {
+                        options.unresolved = true;
+                        continue;
+                    }
+                    Some("--center") if command == Command::Graph && options.center.is_none() => {
+                        options.center = Some(
+                            arguments
+                                .next()
+                                .and_then(|v| v.into_string().ok())
+                                .filter(|v| !v.is_empty() && !v.starts_with("--"))
+                                .ok_or("--center needs a note path not starting with --")?,
+                        );
+                        continue;
+                    }
+                    Some(flag @ ("--depth" | "--limit")) if command == Command::Graph => {
+                        let option = if flag == "--depth" {
+                            &mut options.depth
+                        } else {
+                            &mut options.limit
+                        };
+                        if option.is_some() {
+                            return Err(format!("{flag} may only be supplied once"));
+                        }
+                        *option = Some(
+                            arguments
+                                .next()
+                                .and_then(|v| v.to_str()?.parse::<u32>().ok())
+                                .filter(|n| *n > 0)
+                                .ok_or_else(|| format!("{flag} needs a positive 32-bit integer"))?,
+                        );
+                        continue;
+                    }
                     Some("--no-color") if command == Command::Tui && !options.no_color => {
                         options.no_color = true;
                         continue;
@@ -398,7 +470,7 @@ pub fn parse(
                     _ => {
                         return Err(if command == Command::Tui {
                             "invalid tui option; use tui --help".into()
-                        } else if supports_metadata_filters(command) {
+                        } else if command == Command::Graph || supports_metadata_filters(command) {
                             format!("invalid {name} option; use {name} --help")
                         } else {
                             format!("{name} accepts only --tag-all, --tag-any and --exclude-tag")
@@ -413,6 +485,26 @@ pub fn parse(
                         "filter requires a nonempty Unicode TAG without surrounding whitespace",
                     )?;
                 values.push(tag);
+            }
+            if options.center.is_none() && (options.depth.is_some() || options.limit.is_some()) {
+                return Err("--depth and --limit require --center".into());
+            }
+            if options.orphans && options.center.is_some() {
+                return Err("--center conflicts with --orphans".into());
+            }
+        }
+        Command::RenamePlan => {
+            let explicit = arguments.peek().is_some_and(|arg| arg == "--");
+            if explicit {
+                arguments.next();
+            }
+            for slot in [&mut options.operand, &mut options.destination] {
+                let path = arguments
+                    .next()
+                    .and_then(|arg| arg.into_string().ok())
+                    .filter(|arg| explicit || !arg.starts_with('-'))
+                    .ok_or("rename-plan requires FROM TO (use -- before a leading hyphen)")?;
+                *slot = Some(note_id(Path::new(&path))?);
             }
         }
         Command::New
@@ -449,6 +541,41 @@ pub fn parse(
             } else if !matches!(command, Command::Validate | Command::CheckLinks) {
                 return Err(format!("{name} requires PATH"));
             }
+            if command == Command::Related {
+                if let Some(flag) = arguments.next() {
+                    if flag != "--weights" {
+                        return Err("expected --weights L,S,B,C".into());
+                    }
+                    let values = arguments
+                        .next()
+                        .and_then(|s| s.into_string().ok())
+                        .ok_or("missing weights")?;
+                    options.weights = Some(
+                        values
+                            .split(',')
+                            .take(5)
+                            .map(str::parse::<u8>)
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|_| "weights must be integers 0-255")?
+                            .try_into()
+                            .map_err(|_| "expected four weights")?,
+                    );
+                }
+            }
+        }
+        Command::Bibliography => {
+            if arguments.peek().is_some_and(|arg| arg == "--bibtex") {
+                arguments.next();
+                options.bibtex = true;
+            }
+        }
+        Command::ImportBibtex => {
+            options.operand = Some(
+                arguments
+                    .next()
+                    .and_then(|arg| arg.into_string().ok())
+                    .ok_or("import-bibtex requires TEXT")?,
+            );
         }
         Command::Doctor | Command::Refresh | Command::Tags | Command::Duplicates => {}
     }

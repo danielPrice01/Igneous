@@ -84,16 +84,51 @@ impl<'a> Graph<'a> {
     /// Focus an already filtered graph on a retained note, keeping directed
     /// edges among the center and its incoming and outgoing neighbors.
     pub fn one_hop(&self, center: &str) -> Option<Self> {
-        if !self.nodes.iter().any(|document| document.path == center) {
+        self.neighborhood(center, 1, usize::MAX)
+    }
+
+    /// Notes with no resolved edge to or from another node in this graph.
+    /// Self-links remain visible in the resulting subgraph.
+    pub fn orphans(&self) -> Self {
+        let linked: BTreeSet<_> = self
+            .edges
+            .iter()
+            .filter(|edge| edge.from != edge.to)
+            .flat_map(|edge| [edge.from, edge.to])
+            .collect();
+        self.subset(|note| !linked.contains(note.path.as_str()))
+    }
+
+    /// Expand both directions by distance, breaking ties by path. The center
+    /// counts toward the limit. A missing center or zero capacity returns None.
+    pub fn neighborhood(&self, center: &str, depth: usize, limit: usize) -> Option<Self> {
+        if limit == 0 || !self.nodes.iter().any(|document| document.path == center) {
             return None;
         }
-        let mut paths = BTreeSet::from([center]);
+        let mut adjacency: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for edge in &self.edges {
-            if edge.from == center {
-                paths.insert(edge.to);
-            } else if edge.to == center {
-                paths.insert(edge.from);
+            adjacency.entry(edge.from).or_default().push(edge.to);
+            adjacency.entry(edge.to).or_default().push(edge.from);
+        }
+        let mut paths = BTreeSet::from([center]);
+        let mut frontier = vec![center];
+        for _ in 0..depth {
+            if frontier.is_empty() || paths.len() == limit {
+                break;
             }
+            let mut next = BTreeSet::new();
+            for node in frontier {
+                if let Some(neighbors) = adjacency.get(node) {
+                    next.extend(
+                        neighbors
+                            .iter()
+                            .copied()
+                            .filter(|path| !paths.contains(path)),
+                    );
+                }
+            }
+            frontier = next.into_iter().take(limit - paths.len()).collect();
+            paths.extend(frontier.iter().copied());
         }
         Some(self.subset(|document| paths.contains(document.path.as_str())))
     }

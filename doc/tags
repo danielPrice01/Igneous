@@ -1,8 +1,13 @@
+:IgneousBulkTags	igneous.txt	/*:IgneousBulkTags*
 :IgneousCompleteLink	igneous.txt	/*:IgneousCompleteLink*
 :IgneousFollowLink	igneous.txt	/*:IgneousFollowLink*
 :IgneousGraph	igneous.txt	/*:IgneousGraph*
 :IgneousGraphOpen	igneous.txt	/*:IgneousGraphOpen*
+:IgneousImage	igneous.txt	/*:IgneousImage*
+:IgneousLibrary	igneous.txt	/*:IgneousLibrary*
 :IgneousLocalGraph	igneous.txt	/*:IgneousLocalGraph*
+:IgneousMermaid	igneous.txt	/*:IgneousMermaid*
+:IgneousOpenPDF	igneous.txt	/*:IgneousOpenPDF*
 :IgneousPick	igneous.txt	/*:IgneousPick*
 :IgneousRefresh	igneous.txt	/*:IgneousRefresh*
 :IgneousTOC	igneous.txt	/*:IgneousTOC*

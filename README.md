@@ -64,6 +64,12 @@ for troubleshooting.
 | `:IgneousToggleCheckbox` | Toggle the current task in one undo step. |
 | `:IgneousTOC` | Jump to a heading in this note. |
 | `:IgneousPick! grep TEXT` | Preview a saved match in a read-only split. Also supports `documents`. |
+| `:IgneousLibrary recent` | Browse recent notes in this workspace. Use `add`, `remove` and `bookmarks` to manage bookmarks. |
+| `:IgneousLibrary save papers --tag-all paper` | Save a live filter locally. Reopen it with `:IgneousLibrary open papers`. |
+| `:IgneousOpenPDF` | Open the saved note’s workspace-relative `pdf` attachment. |
+| `:IgneousImage` | Preview a local PNG on the current line in supported Kitty terminals. |
+| `:IgneousMermaid` | Preview a supported Mermaid flowchart as text. |
+| `:IgneousBulkTags 1,3 ["paper"]` | Preview replacing tags in two loaded notes by buffer number. Confirm to edit, then save explicitly. |
 | `:IgneousRefresh [DIR]` | Open or refresh the live workspace index. |
 | `:IgneousPick documents [QUERY]` | Find notes by title or path. The picker also supports grep, labels, backlinks, and related notes. |
 | `:IgneousGraph` | Browse the workspace graph in a split. |
@@ -86,8 +92,16 @@ igneous --workspace notes grep "experiment"
 igneous --workspace notes --json validate
 igneous --workspace notes --json check-links
 igneous --workspace notes --json duplicates
+igneous --workspace notes --json graph --orphans
+igneous --workspace notes --json graph --unresolved
+igneous --workspace notes bibliography
 igneous --workspace notes tui
 ```
+
+See the [CLI reference](docs/cli-contract.md) for graph depth and export,
+weighted research suggestions, BibTeX exchange and the read-only
+`rename-plan` command. It reports affected links and leaves files in place.
+Bibliography output requires explicit `citation_verified: true` metadata.
 
 For darker graph labels on light backgrounds, set `IGNEOUS_THEME=light`.
 In the browser, press `Tab` for the graph, `Enter` to preview a note,

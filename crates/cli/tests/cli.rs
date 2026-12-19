@@ -1048,6 +1048,51 @@ fn inventory_help_and_version_do_not_need_a_workspace() {
 }
 
 #[test]
+fn rename_plan_models_retargeting_ambiguity_and_external_renames_without_writes() {
+    let fixture = Fixture::new();
+    let root = &fixture.0;
+    for dir in ["x", "y"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    let source = "[[old]] [note](x/old.md#title) [[new]] [external](https://example.com)";
+    fs::write(root.join("a.md"), source).unwrap();
+    fs::write(root.join("x/old.md"), "# Title").unwrap();
+    fs::write(root.join("y/new.md"), "# Other").unwrap();
+    let args = ["rename-plan", "x/old.md", "x/new.md"];
+    let plan = fixture.machine(0, &args);
+    assert_eq!(plan["from"], "x/old.md");
+    assert_eq!(plan["to"], "x/new.md");
+    assert_eq!(plan["links"].as_array().unwrap().len(), 3);
+    assert_eq!(plan["links"][0]["before"]["path"], "x/old.md");
+    assert_eq!(plan["links"][0]["after"]["code"], "missing_note");
+    assert_eq!(plan["links"][1]["before"]["line"], 1);
+    assert_eq!(plan["links"][2]["before"]["path"], "y/new.md");
+    assert_eq!(plan["links"][2]["after"]["code"], "ambiguous_note");
+    assert!(!root.join("x/new.md").exists());
+    assert_eq!(
+        fixture.machine(3, &["rename-plan", "x/old.md", "y/new.md"])["code"],
+        "io"
+    );
+    assert_eq!(
+        fixture.machine(2, &["rename-plan", "x/old.md", "../new.md"])["code"],
+        "usage"
+    );
+    assert_eq!(
+        fixture.machine(2, &["rename-plan", "x/old.md", "new.md", "--apply"])["code"],
+        "usage"
+    );
+    fs::rename(root.join("x/old.md"), root.join("x/new.md")).unwrap();
+    assert_eq!(fixture.machine(3, &args)["code"], "io");
+    let reverse = fixture.machine(0, &["rename-plan", "x/new.md", "x/old.md"]);
+    assert_eq!(reverse["links"][2]["before"]["code"], "ambiguous_note");
+    assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), source);
+    assert_eq!(
+        fs::read_to_string(root.join("x/new.md")).unwrap(),
+        "# Title"
+    );
+}
+
+#[test]
 fn check_links_reports_local_issues_and_observes_repairs() {
     let fixture = Fixture::new();
     for dir in ["deep", "other"] {
@@ -1630,4 +1675,245 @@ fn duplicates_groups_explicit_fields_without_modifying_notes() {
     }
     fs::remove_file(fixture.0.join("a.md")).unwrap();
     assert_eq!(scan()["groups"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn bibliography_verified_records_only() {
+    let fixture = Fixture::new();
+    let scan = || fixture.machine(0, &["bibliography"]);
+    assert_eq!(scan()["entries"], json!([]));
+    let fields = "title: '[Été](url) <tag> & \\input{bad} #_%$~^'\nauthors: ['Li *', '李']\nyear: 2024\ndoi: 10.1/a_b\nsource_url: https://example.org/a?q=1&x=2\n";
+    let note = format!("---\ncitation_verified: true\n{fields}---\n");
+    fs::write(fixture.0.join("b.md"), &note).unwrap();
+    fs::write(fixture.0.join("a.md"), format!("---\n{fields}---\n")).unwrap();
+    fs::write(
+        fixture.0.join("c.md"),
+        "---\ncitation_verified: true\ntitle: Missing\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("d.md"),
+        "---\ncitation_verified: true\ntitle: Study\nauthors: [Jo]\nyear: 2025\n---\n",
+    )
+    .unwrap();
+    let result = scan();
+    assert_eq!(result, scan());
+    assert_eq!(result["skipped"], json!(["a.md", "c.md"]));
+    assert_eq!(result["entries"][1], "- Jo (2025). Study.");
+    let line = result["entries"][0].as_str().unwrap();
+    assert!(line.contains(r"Li \*, 李 (2024). \[Été\]\(url\) \<tag\>"));
+    let export = fixture.machine(0, &["bibliography", "--bibtex"]);
+    let bib = export["entries"][0].as_str().unwrap();
+    assert!(
+        bib.contains(r"\textbackslash{}input\textbraceleft{}bad\textbraceright{} \#\_\%\$\textasciitilde{}\textasciicircum{}")
+    );
+    let imported = fixture.machine(0, &["import-bibtex", bib]);
+    let mut expected = fixture.machine(0, &["inspect", "b.md"])["metadata"].clone();
+    expected
+        .as_object_mut()
+        .unwrap()
+        .remove("citation_verified");
+    assert_eq!(imported, json!({"key":"note1","metadata":expected}));
+    assert_eq!(fs::read_to_string(fixture.0.join("b.md")).unwrap(), note);
+}
+
+#[test]
+fn bibliography_rejects_unsupported_input() {
+    let fixture = Fixture::new();
+    for text in [
+        "",
+        "@misc{x,title={T}}",
+        "@misc{x,author={A},year={2022},title={T},title={F}}",
+        "@misc{x,author={A},year={2022},title={T}} extra",
+        r"@misc{x,author={A},year={2022},title={\input{bad}}}",
+        "@misc{x,author={A},year={0000},title={T}}",
+        "@misc{x,author={A},year={2022},title={T},extra={y}}",
+    ] {
+        assert_eq!(
+            fixture.machine(2, &["import-bibtex", text])["code"],
+            "usage"
+        );
+    }
+    assert_eq!(
+        fixture.machine(2, &["bibliography", "--bibtex", "--bibtex"])["code"],
+        "usage"
+    );
+}
+
+#[test]
+fn bibliography_unbalanced_braces_stay_inside_fields() {
+    let fixture = Fixture::new();
+    let source = "---\ncitation_verified: true\ntitle: 'A } brace'\nauthors: ['B { Smith']\nyear: 2024\n---\n";
+    fs::write(fixture.0.join("paper.md"), source).unwrap();
+    let report = fixture.machine(0, &["bibliography", "--bibtex"]);
+    let line = report["entries"][0].as_str().unwrap();
+    assert_eq!(
+        line,
+        r"@misc{note1, title={A \textbraceright{} brace}, author={B \textbraceleft{} Smith}, year={2024}}"
+    );
+    let draft = fixture.machine(0, &["import-bibtex", line]);
+    assert_eq!(
+        draft["metadata"],
+        json!({"title":"A } brace","authors":["B { Smith"],"year":2024})
+    );
+}
+
+#[test]
+fn graph_orphans_ignore_self_links_but_count_hidden_neighbors() {
+    let fixture = Fixture::new();
+    for (name, body) in [
+        ("self.md", "[self](self.md)"),
+        ("alone.md", ""),
+        ("source.md", "---\ntags: [read]\n---\n[target](target.md)"),
+        ("target.md", ""),
+    ] {
+        fs::write(fixture.0.join(name), body).unwrap();
+    }
+    assert_eq!(
+        fixture.machine(0, &["graph", "--orphans"]),
+        json!({"nodes":["alone.md","self.md"],"edges":[{"from":"self.md","to":"self.md"}]})
+    );
+    assert_eq!(
+        fixture.machine(0, &["graph", "--orphans", "--tag-any", "read"])["nodes"],
+        json!([])
+    );
+}
+
+#[test]
+fn graph_neighborhood_prefers_shortest_distance_then_path_with_cycles() {
+    let fixture = Fixture::new();
+    for (name, body) in [
+        ("a.md", "[f](f.md)"),
+        ("b.md", "[z](z.md)"),
+        ("c.md", "[z](z.md)"),
+        ("f.md", "[a](a.md)"),
+        ("z.md", "[f](f.md) [c](c.md)"),
+    ] {
+        fs::write(fixture.0.join(name), body).unwrap();
+    }
+    let scan = |extra: &[&str]| {
+        fixture.machine(0, &[&["graph", "--center", "z.md"][..], extra].concat())["nodes"].clone()
+    };
+    assert_eq!(scan(&[]), json!(["b.md", "c.md", "f.md", "z.md"]));
+    assert_eq!(
+        scan(&["--depth", "2"]),
+        json!(["a.md", "b.md", "c.md", "f.md", "z.md"])
+    );
+    assert_eq!(
+        scan(&["--depth", "10", "--limit", "3"]),
+        json!(["b.md", "c.md", "z.md"])
+    );
+    assert_eq!(scan(&["--limit", "1"]), json!(["z.md"]));
+    for args in [
+        &["--depth", "1"][..],
+        &["--center", "z.md", "--depth", "0"],
+        &["--center", "z.md", "--limit", "-1"],
+        &["--orphans", "--center", "z.md"],
+        &["--limit", "2"],
+        &["--center", "z.md", "--depth", "1", "--depth", "2"],
+    ] {
+        assert_eq!(
+            fixture.machine(2, &[&["graph"][..], args].concat())["code"],
+            "usage"
+        );
+    }
+    assert_eq!(
+        fixture.machine(3, &["graph", "--center", "z.md", "--tag-all", "missing"])["code"],
+        "io"
+    );
+}
+
+#[test]
+fn graph_unresolved_is_separate_and_recomputed() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("a.md"), "[bad](b.md) [[topic]]").unwrap();
+    for dir in ["x", "y"] {
+        fs::create_dir(fixture.0.join(dir)).unwrap();
+        fs::write(fixture.0.join(dir).join("topic.md"), "").unwrap();
+    }
+    let args = ["graph", "--unresolved"];
+    let data = fixture.machine(0, &args);
+    assert_eq!(data["edges"], json!([]));
+    assert_eq!(data["unresolved"][0]["code"], "missing_note");
+    assert_eq!(data["unresolved"][1]["code"], "ambiguous_note");
+    let human = String::from_utf8(fixture.cli(&args).stdout).unwrap();
+    assert!(human.contains("a.md:1 -?> b.md [missing_note]"));
+    fs::write(fixture.0.join("b.md"), "").unwrap();
+    fs::remove_file(fixture.0.join("x/topic.md")).unwrap();
+    assert_eq!(fixture.machine(0, &args)["unresolved"], json!([]));
+}
+
+#[test]
+fn graph_export_repeats_bytes_on_cycles_and_reports_closed_output() {
+    let fixture = Fixture::new();
+    for (name, source) in [("a.md", "[b](b.md)"), ("b.md", "[a](a.md)")] {
+        fs::write(fixture.0.join(name), source).unwrap();
+    }
+    let args = ["--json", "graph"];
+    let first = fixture.cli(&args);
+    assert!(first.status.success());
+    assert_eq!(first.stdout, fixture.cli(&args).stdout);
+    // Wait until the reader exits so the exporter sees a broken pipe
+    // independent of the scheduler and the platform's pipe capacity.
+    let mut reader = fixture
+        .configured_cli(&["--version"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let writer = reader.stdin.take().unwrap();
+    assert!(reader.wait().unwrap().success());
+    let status = fixture
+        .configured_cli(&args)
+        .env_remove("IGNEOUS_CONFIG")
+        .stdout(writer)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("a.md")).unwrap(),
+        "[b](b.md)"
+    );
+}
+
+#[test]
+fn weighted_papers_distinguish_broad_labels_links_and_shared_references() {
+    let fixture = Fixture::new();
+    for (file, tags, refs, text) in [
+        ("a.md", "paper, niche", "A, A, B", "[link](b.md)"),
+        ("b.md", "paper, niche", "A, A", ""),
+        ("c.md", "paper", "B", ""),
+        ("d.md", "paper", "42", ""),
+    ] {
+        fs::write(
+            fixture.0.join(file),
+            format!("---\ntags: [{tags}]\nreferences: [{refs}]\n---\n{text}"),
+        )
+        .unwrap();
+    }
+    let query = |weights| fixture.machine(0, &["related", "a.md", "--weights", weights]);
+    assert_eq!(
+        query("2,1,1,0")["related"][0]["shared_references"],
+        json!(["A"])
+    );
+    let result = query("2,3,0,4");
+    let rows = result["related"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["path"], "b.md");
+    assert_eq!(rows[0]["score"], 9);
+    assert_eq!(rows[0]["shared_references"], json!(["A"]));
+    assert_eq!(rows[0]["broad_tags"], json!(["paper"]));
+    assert_eq!(rows[1]["score"], 4);
+    assert_eq!(query("0,0,1,0")["related"].as_array().unwrap().len(), 3);
+    assert_eq!(query("0,0,0,0")["related"], json!([]));
+    for bad in ["1,2,3", "1,2,3,4,5", "1,-1,0,2", "1,2,256,1"] {
+        assert_eq!(
+            fixture.machine(2, &["related", "a.md", "--weights", bad])["code"],
+            "usage"
+        );
+    }
+    assert_eq!(
+        fixture.machine(0, &["related", "a.md"])["related"][0]["score"],
+        4
+    );
 }

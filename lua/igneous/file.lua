@@ -32,7 +32,7 @@ function M.read_flags()
   return "r"
 end
 
-function M.read(name, expected, done)
+function M.read(name, expected, done, limit)
   -- Nonblocking on Unix in case a regular file is replaced by a pipe.
   uv.fs_open(name, M.read_flags(), 0, function(open_error, fd)
     if open_error or not fd then
@@ -46,7 +46,7 @@ function M.read(name, expected, done)
         end)
         return
       end
-      uv.fs_read(fd, expected.size + 1, 0, function(read_error, bytes)
+      uv.fs_read(fd, limit or expected.size + 1, 0, function(read_error, bytes)
         uv.fs_close(fd, function(close_error)
           done(not read_error and not close_error and bytes or nil)
         end)

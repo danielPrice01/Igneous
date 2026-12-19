@@ -147,6 +147,17 @@ or 64 KiB and install no mappings.
                         Unsafe edits, including replacements that would
                         remove comments, are refused.
 
+                                                              *:IgneousBulkTags*
+:IgneousBulkTags BUFFERS JSON_ARRAY
+                        Preview replacing tags in up to eight loaded notes.
+                        Use comma-separated positive buffer numbers from
+                        `:ls`, e.g. `:IgneousBulkTags 1,3 ["paper"]`.
+                        The same requirements as |:IgneousTags| apply.
+                        Cancel is the default. Apply edits only the shown
+                        buffers, one undo step each. No file is saved.
+                        If application stops partway through, undo each
+                        changed buffer before retrying. Save individually.
+
                                                                  *:IgneousGraph*
 :IgneousGraph [MODE] [FILTERS_JSON]
                         Refresh the selected default workspace and open
@@ -170,6 +181,29 @@ or 64 KiB and install no mappings.
                         Example: >
                           :IgneousGraph ascii {"all":["systems"],"exclude":["archived"]}
 <
+
+                                                               *:IgneousMermaid*
+:IgneousMermaid         Preview a simple flowchart in a read-only text split.
+                        Place the cursor inside a closed, top-level mermaid
+                        fence and run the command. Use :close to dismiss.
+                        Example: >
+                            ```mermaid
+                            flowchart LR
+                            A[Read] --> B{Relevant} --> C(Cite)
+                            B --> D[Archive]
+                            ```
+<
+                        Start with flowchart or graph and LR, RL, TD, TB or
+                        BT. Each line is a separate chain joined by -->.
+                        Use ASCII identifiers starting with a letter or
+                        underscore, then letters, digits or underscores.
+                        Square, round or curly brackets hold literal labels.
+                        Maximum 64 lines inside the fence, 64 total node
+                        occurrences and 48 bytes per label or identifier.
+                        Uses the Markdown parser on buffers up to 2,000
+                        lines and 64 KiB. Unsupported constructs, directives
+                        and missing parsers leave the source visible.
+                        No script, browser or external renderer is invoked.
 
                                                              *:IgneousLocalGraph*
 :IgneousLocalGraph [MODE] [FILTERS_JSON]
@@ -227,6 +261,28 @@ or 64 KiB and install no mappings.
                           vim.keymap.set("i", "<F8>", "<Cmd>IgneousCompleteLink<CR>")
 <
 
+                                                                 *:IgneousImage*
+:IgneousImage           Preview the first Markdown image starting on the cursor
+                        line of a saved note up to 256 KiB. Uses the backend
+                        and CLI. Use :close to dismiss. Resize closes it.
+                        Requires one truecolor Neovim 0.12+ TUI and Kitty
+                        with Unicode placeholders. Otherwise read the source.
+                        Use local PNGs up to 1 MiB and 4096 pixels per side,
+                        for example ![plot](plots/fig%201.png). No URLs or
+                        symlinks. Under tmux, only set IGNEOUS_KITTY_TMUX=1
+                        when truecolor and passthrough already work. Igneous
+                        does not configure the terminal.
+
+                                                               *:IgneousOpenPDF*
+:IgneousOpenPDF         Open the saved note's local PDF in the system viewer.
+                        In YAML use pdf: "papers/Example.pdf" relative to
+                        the workspace root. Requires the backend and CLI.
+                        Use trusted PDFs only. Absolute paths, URLs, parent
+                        traversal, exclusions, reserved paths and redirected
+                        paths are refused. Use portable path components. Uses
+                        open on macOS, xdg-open on Linux and the Windows
+                        file association handler on local volumes.
+
                                                                   *:IgneousPick*
 :IgneousPick[!] KIND [QUERY]
                         Select from workspace results using |vim.ui.select()|.
@@ -252,6 +308,32 @@ or 64 KiB and install no mappings.
                         in setup to order document results by an exact
                         top-level metadata key. The Telescope Lua exports
                         `documents` and `labels` can override it via `sort`.
+
+                                                              *:IgneousLibrary*
+:IgneousLibrary recent   Browse the last 128 distinct session .md paths,
+                         newest first, then |v:oldfiles| in native order.
+:IgneousLibrary add      Bookmark the current indexed note.
+:IgneousLibrary remove   Remove the current indexed note's bookmark.
+:IgneousLibrary bookmarks
+                         Browse in insertion order. Missing or excluded
+                         notes stay hidden until the same path returns.
+:IgneousLibrary save NAME FILTER ...
+                         Create a named live collection with arguments for
+                         CLI list. Use backslashes to escape spaces. Example:
+                         :IgneousLibrary save papers --year 2024 --tag-all ai
+:IgneousLibrary open [NAME]
+                         Pick a collection or reopen one by name. The CLI
+                         runs the filter again on current saved files.
+:IgneousLibrary forget NAME
+                         Remove a collection. Forget before reusing a name.
+
+Requires both executables. Select a result to open it in a split. Only
+add, remove, save and forget update personal state. They never edit notes.
+Bookmarks and collections use a workspace-specific JSON file (256 KiB max)
+under stdpath('state')/igneous outside the notes. A concurrent change or
+sibling .lock file blocks saving. A stale lock can be moved aside after
+confirming no writer is running. Browsing limits list replies to 8 MiB
+and 10 seconds. Recent history uses no additional disk storage.
 
 :checkhealth igneous    Report version, parser availability, lifecycle status
                         and recent errors. Does not start rendering.

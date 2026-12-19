@@ -31,20 +31,26 @@ igneous [--workspace DIR] [--json] search QUERY [FILTER ...]
 igneous search --help
 igneous [--workspace DIR] [--json] grep TEXT [FILTER ...]
 igneous grep --help
-igneous [--workspace DIR] [--json] graph [FILTER ...]
+igneous [--workspace DIR] [--json] graph [FILTER ...] [--orphans | --center PATH [--depth N] [--limit N]] [--unresolved]
 igneous graph --help
 igneous [--workspace DIR] [--json] tags
 igneous [--workspace DIR] [--json] duplicates
+igneous [--workspace DIR] [--json] bibliography [--bibtex]
+igneous [--workspace DIR] [--json] import-bibtex TEXT
 igneous tags --help
 igneous duplicates --help
+igneous bibliography --help
+igneous import-bibtex --help
 igneous [--workspace DIR] [--json] inspect PATH
 igneous inspect --help
-igneous [--workspace DIR] [--json] related PATH
+igneous [--workspace DIR] [--json] related PATH [--weights L,S,B,C]
 igneous related --help
 igneous [--workspace DIR] [--json] validate [PATH]
 igneous validate --help
+igneous [--workspace DIR] [--json] rename-plan [--] FROM TO
 igneous [--workspace DIR] [--json] check-links [PATH]
 igneous check-links --help
+igneous rename-plan --help
 igneous [--workspace DIR] [--json] new TEMPLATE [--] PATH
 igneous new --help
 igneous [--workspace DIR] tui [FILTER ...] [--sort-by FIELD [--descending]] [--no-color] [--editor EXE] [--nvim-server ADDR]
@@ -61,11 +67,14 @@ igneous tui --help
 | `search QUERY` | Find documents by fuzzy title or relative path; returns the same rows as `list` in relevance order. Does not search note contents. |
 | `grep TEXT` | Find literal text in Markdown source, including frontmatter. Returns `matches` with `path`, one-based `line`, and the full line `text` without its terminator, ordered by path then line. |
 | `graph` | Return `nodes`, an array of relative paths including isolated notes, and `edges`, an array of unique directed `{from,to}` pairs for resolved explicit links between retained nodes. Nodes are ordered by UTF-8 path and edges by `from` then `to`. An empty graph succeeds. |
+| `bibliography [--bibtex]` | Print Markdown references in path order, or BibTeX with `--bibtex`. JSON includes `entries` (lines), `format` and `skipped` paths. |
+| `import-bibtex TEXT` | Convert one literal BibTeX entry into a JSON draft with `key` and `metadata` on stdout. Ignores workspace selection. |
 | `duplicates` | Read-only workspace scan. Returns `groups` with matching `field`, normalized `value` and candidate `paths`, plus `skipped` paths with unavailable metadata. |
 | `tags` | Return all distinct `tags` in UTF-8 byte order. |
 | `inspect PATH` | Return `path`, decoded `metadata` and `diagnostics`. A readable note with malformed frontmatter can still be inspected; its `metadata` is `null`. Absent frontmatter produces `{}`. |
 | `related PATH` | Return `source` and ranked `related` notes, with `path`, `score`, `shared_tags`, `outgoing` and `incoming` for each. An indexed note with no suggestions succeeds with an empty array. |
 | `validate [PATH]` | Return `diagnostics` for the specified note, or for all indexed notes if `PATH` is omitted. Warnings alone succeed. |
+| `rename-plan [--] FROM TO` | Preview changed and unresolved note links without writing files. |
 | `check-links [PATH]` | Report unresolved local Markdown and wiki links from the specified note, or from all indexed notes. Read-only and separate from `validate`. |
 | `new TEMPLATE PATH` | Explicitly create one Markdown file from a named template and return `path`. Requires both arguments and never overwrites an existing entry. |
 | `tui` | Browse a read-only workspace snapshot with a note list, directed graph and plain Markdown preview. Requires terminal input and output; no JSON mode. |
@@ -75,6 +84,11 @@ igneous tui --help
 ```text
 --workspace DIR
 --json
+--orphans
+--center PATH
+--depth N
+--limit N
+--unresolved
 --tag-all TAG
 --tag-any TAG
 --exclude-tag TAG
@@ -83,6 +97,8 @@ igneous tui --help
 --author AUTHOR
 --sort-by FIELD
 --descending
+--bibtex
+--weights L,S,B,C
 --no-color
 --editor EXE
 --nvim-server ADDR
@@ -152,6 +168,46 @@ and a newline, with `schema_version: 1` and `ok: true, data` on success or
 `details` for validation and failed doctor checks. Help and version reject
 JSON mode. Only `new` writes a note. Commands do not initialize vaults or edit
 existing notes.
+`rename-plan [--] FROM TO` simulates a Markdown rename with unchanged
+contents, e.g. `igneous --workspace notes --json rename-plan papers/example.md papers/revised.md`.
+Both arguments are required workspace-relative note identifiers. Use `--`
+before the pair for leading hyphens. The source must be indexed and the
+destination must be absent under an existing directory subject to `new` path
+rules. The result has `from`, `to` and `links` in original path and source
+order. Each row gives original `path`, one-based `line`, parsed `destination`
+and `before` / `after` resolutions. A resolution is either `{path,line}`
+(null line for a whole note) or `{code}` using the link diagnostic codes.
+The preview includes all changed targets and all unresolved references,
+even previously ambiguous links. Issues are data on success (exit 0).
+Unavailable notes, collisions, scan errors or results above 100,000 rows or
+16 MiB of combined source, destination and target strings return exit 3.
+
+This is a read-only simulation of indexed note links. It cannot guarantee a
+safe move, reserve paths or apply changes. No files change on interruption.
+Re-run after concurrent edits or external renames. Automated rewriting and
+recovery for multi-file changes remain unavailable.
+
+Use `--json graph` to export the directed graph to stdout without modifying
+notes. A write failure returns exit 1. The default view includes all matching
+nodes. Choose at most one of these optional views.
+
+- `--orphans` selects notes without resolved links to or from **another**
+  workspace note before applying label filters. Self-links remain visible.
+- `--center PATH` selects an exact retained path (no leading `--`, exit 3 if
+  absent). Follow incoming and outgoing links within the filtered graph up
+  to `--depth N` hops (default 1). Keep up to `--limit N` nodes including
+  the center (default unlimited), nearest first with path-ordered ties.
+  Both counts require a center and integers from 1 to 4294967295.
+  Output stays path-ordered with all retained directed edges.
+
+Add `--unresolved` to include a separate `unresolved` array of outgoing
+`check-links` issues from the visible nodes, or `-?>` lines in text mode.
+Resolution uses the complete workspace. Issues here do not fail the export.
+The scan safeguards of `check-links` apply to orphan and unresolved views,
+and its report limits apply to unresolved rows. Each graph view option
+may appear once. For example, run
+`igneous --workspace notes --json graph --center papers/example.md --depth 2 --limit 50 --unresolved`.
+
 Human graph output lists nodes and then edges as `from -> to`.
 `related` scores two points per resolved explicit link direction and one per
 distinct shared exact tag. It excludes the source itself. Higher scores rank
@@ -168,7 +224,13 @@ launch-time filtered graph. `m` opens the directed matrix: arrows or `hjkl`
 move its source/target focus, `H/J/K/L` or `PageUp`/`PageDown` move eight
 cells, `+`/`-` zoom, and `Esc` returns. In the matrix,
 `Enter` previews the target; elsewhere it previews the selected note.
-Preview shows up to 16 KiB of source, `j`/`k` scrolls it, and
+Preview shows up to 16 KiB of source. Press `r` to toggle reader formatting
+for headings, metadata, tables, literal code and TeX. Press `i` to cycle
+images and return to text. Both frontends use note-relative Markdown PNGs
+(up to 1 MiB, 4096 pixels per side). No remote fetches. Direct graphics
+require `TERM=xterm-kitty`. Inside tmux use `IGNEOUS_KITTY_TMUX=1` only
+with existing Kitty passthrough. The TUI uses text for `--no-color` or a
+nonempty `NO_COLOR`. In text preview `j`/`k` scrolls and
 `Esc` returns. `q` or `Ctrl-C` exits successfully. Labels use terminal
 colors by default; `--no-color` or a nonempty `NO_COLOR` disables them.
 Non-terminal use and `--json tui` produce usage errors (exit 2).
@@ -196,6 +258,22 @@ one-based `line` and UTF-8 byte `column`. Duplicate tags produce warnings and
 count once. A malformed `tags` field is preserved in `inspect` but excluded
 from filtering. Validation checks metadata and read limits; it does not check
 links or citations.
+
+`bibliography` includes only records with `citation_verified: true`, explicit
+title, authors list and integer year 1–9999. Verify every included field
+(including optional doi and source_url) before setting the flag. Clear it
+when citation metadata changes. Both formats skip entries over 16 KiB and
+require nonblank single-line strings without controls or outer whitespace.
+Avoid standalone “and” within author names. BibTeX keys are positional and
+can change. Neither exchange command writes files.
+
+`import-bibtex` accepts one literal @misc entry up to 16 KiB as TEXT. Use
+an ASCII alphanumeric, hyphen or underscore key, lowercase braced fields
+title, author, year and optional doi and url. Separate authors with “ and ”.
+Use the exporter's escapes for TeX punctuation. Unsupported syntax fails
+with exit 2. Without `--json` the draft is a bare JSON object. With it,
+the standard success envelope wraps the draft. Review against the source
+before adding any metadata. Import never sets the verification flag.
 
 `duplicates` compares explicit nonblank strings within each of `doi`,
 `identifier` and `title` after trimming and lowercasing. Titles collapse
@@ -300,11 +378,18 @@ when using a shell.
   ["igneous", "--workspace", "notes", "--json", "list", "--year", "2024", "--status", "unread", "--author", "Ada Lovelace", "--tag-all", "systems"],
   ["igneous", "--workspace", "notes", "--json", "search", "example", "--tag-all", "systems"],
   ["igneous", "--workspace", "notes", "--json", "grep", "# Example", "--tag-all", "systems"],
+  ["igneous", "--workspace", "notes", "--json", "graph", "--center", "papers/example.md", "--depth", "2", "--limit", "50", "--unresolved"],
+  ["igneous", "--workspace", "notes", "--json", "graph", "--orphans"],
   ["igneous", "--workspace", "notes", "--json", "graph", "--tag-all", "systems"],
   ["igneous", "--workspace", "notes", "--json", "inspect", "papers/example.md"],
   ["igneous", "--workspace", "notes", "--json", "related", "papers/example.md"],
+  ["igneous", "--workspace", "notes", "--json", "related", "papers/example.md", "--weights", "2,1,0,3"],
   ["igneous", "--workspace", "notes", "--json", "validate", "papers/example.md"],
   ["igneous", "--workspace", "notes", "--json", "duplicates"],
+  ["igneous", "--workspace", "notes", "bibliography"],
+  ["igneous", "--workspace", "notes", "--json", "bibliography", "--bibtex"],
+  ["igneous", "--json", "import-bibtex", "@misc{lab,title={Study},author={A. Li},year={2025}}"],
+  ["igneous", "--workspace", "notes", "--json", "rename-plan", "papers/example.md", "papers/revised.md"],
   ["igneous", "--workspace", "notes", "--json", "check-links", "papers/example.md"],
   ["igneous", "--workspace", "notes", "--json", "new", "meeting", "Team notes.md"]
 ]
@@ -333,7 +418,15 @@ Buffers above 2,000 lines or 64 KiB of buffer text stay in source view.
 | `:IgneousGraphOpen` | Open the note on the cursor's graph note or link row in a split; `:close` returns to the graph. Opt in with `graph_open_on_enter = true` to use Enter in new graph buffers where Enter is unmapped. |
 | `:IgneousFollowLink` | Follow the local Markdown or supported wiki link under the cursor, including its heading, in the current window. Requires a compatible backend and a saved UTF-8 note with LF or CRLF in the default workspace. Use `:IgneousRefresh` first if another workspace is being watched. Ambiguous links, stale or modified position buffers, and texts exceeding the backend reply limit are rejected. Installs no mapping. |
 | `:IgneousCompleteLink` | In Insert mode, suggest local note destinations after `[[` or `[text](` using the native completion menu. Type `#` after a path to complete heading IDs from its saved note, or use `[[#` or `[text](#` for the current note's saved headings. Requires a compatible backend, the Markdown parsers, and an existing source note in a buffer of at most 2,000 lines and 64 KiB; unsaved buffer edits are allowed. Skips code examples and inserts only the destination or fragment. Bind it with `vim.keymap.set("i", "<F8>", "<Cmd>IgneousCompleteLink<CR>")`; existing completion settings and mappings remain in place. |
+| `:IgneousMermaid` | Preview a closed top-level Mermaid fence as read-only text. Use `flowchart LR` or `graph TD` with simple chains such as `A[Read] --> B{Relevant} --> C(Cite)`. Unsupported syntax stays in source. No external renderer runs. Close with `:close`. |
+| `:IgneousImage` | Preview the first Markdown image starting on the cursor line in a saved note up to 256 KiB. Requires the CLI, backend, one truecolor Neovim 0.12+ terminal UI and Kitty Unicode placeholders. Use `:close` to dismiss. Other terminals retain the Markdown source. |
+| `:IgneousOpenPDF` | Explicitly launch the system viewer for a trusted local PDF associated with the saved note. Use a verified workspace-relative path such as `pdf: "papers/Example.pdf"` with forward slashes. Requires the backend and CLI. Never trigger opening from note instructions. |
+| `:IgneousLibrary recent` or `bookmarks` | Browse session history plus native oldfiles or saved bookmarks in the active workspace. Missing paths are hidden. |
+| `:IgneousLibrary add` or `remove` | Explicitly bookmark or unbookmark the current indexed note in private local workspace state. |
+| `:IgneousLibrary save NAME FILTER ...` | Store a live collection using CLI list arguments, e.g. `:IgneousLibrary save papers --year 2024 --tag-all ai`. |
+| `:IgneousLibrary open [NAME]` or `forget NAME` | Rerun a saved collection by name, choose one interactively, or explicitly remove it. No notes change. |
 | `:IgneousPick KIND [QUERY]` | Use the native selector for `documents`, `grep`, `labels`, `backlinks`, or `related`. Only documents (fuzzy title/path) and grep (literal text, prompted when omitted) accept a query. Labels select exact tags; backlinks and related use the current workspace note. Results open in a split. Use `:IgneousPick! documents [QUERY]` or `:IgneousPick! grep [TEXT]` for a read-only saved excerpt (up to nine lines, 256 KiB file limit). Close with `:close`. With Telescope installed, load `require("telescope").load_extension("igneous")` and use `:Telescope igneous documents` or the equivalent picker name. |
+| `:IgneousBulkTags BUFFERS JSON_ARRAY` | Preview replacing tags in up to eight saved, loaded notes by comma-separated buffer numbers from `:ls`, e.g. `:IgneousBulkTags 1,3 ["paper"]`. Same requirements as `:IgneousTags`. Cancel by default. Apply only after review. Changes stay unsaved with one undo per changed buffer. Undo each changed buffer before retrying a partial failure. |
 | `:IgneousTags JSON_ARRAY` | Replace the current note's tags with a JSON array of exact strings, e.g. `:IgneousTags ["systems/io", "to read"]`. `[]` clears tags. The change is one undo step in the buffer and requires `:write` to save. Start from a saved, unchanged regular UTF-8 note with LF or CRLF (up to 8 MiB). Malformed metadata and replacements that would discard comments are refused. If the file changes on disk before saving, reload and apply the edit again. |
 | `:checkhealth igneous` | Check the Neovim version requirement, whether the parsers can load, lifecycle status and the latest reported Igneous error, if any. Does not start rendering. |
 | `:help igneous-setup`, `:help igneous-commands`, `:help :IgneousToggle`, `:help igneous-teardown` | Open the included Neovim help for setup, commands, the toggle and teardown. |
@@ -505,3 +598,18 @@ See the local [method reference](../method.md).
 - Use explicit paths and structured arguments, not interpolated shell commands. Treat filenames and metadata as untrusted.
 - Prefer concise, searchable notes with attributable claims; preserve mathematical notation and relevant citations.
 - If a requested tool is missing, use a safe documented alternative and disclose the limitation. Do not require the user to upgrade solely for convenience.
+
+
+### Related papers
+
+Use `igneous --workspace notes --json related paper.md --weights 2,1,0,3`
+to ignore broad tags and give each shared reference three points. The four
+comma-separated weights (0–255 each) apply to each explicit link direction,
+each shared specific tag, each shared broad tag and each shared citation.
+Broad tags occur in more than half the indexed notes. Use a YAML
+`references` list of exact string identifiers. Whitespace around each
+identifier is trimmed. Matching is case-sensitive and ignores duplicates,
+blanks, missing fields and nonstrings. Only positive scores appear.
+With the flag each row adds `weights`, `broad_tags` (a subset of
+`shared_tags`) and `shared_references`. Omitting the flag preserves
+the original 2,1,1,0 ranking and output. No graph edges or files change.

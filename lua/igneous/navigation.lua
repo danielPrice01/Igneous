@@ -13,7 +13,7 @@ local problems = {
   ambiguous_heading = "ambiguous heading; use a unique heading ID",
 }
 
-local function matches(buf, expected)
+function M.matches(buf, expected)
   if not api.nvim_buf_is_loaded(buf) then
     return false
   end
@@ -52,7 +52,7 @@ function M.target(result, source, buf)
   then
     return nil, "backend sent an invalid link position"
   end
-  if not matches(buf, result.source_text) then
+  if not M.matches(buf, result.source_text) then
     return nil, "source buffer differs from the saved note; reload it before following a link"
   end
   local line, text
@@ -121,7 +121,7 @@ local function open_note(win, filename, target, request, source_stat, target_sta
   if not still_matches_disk() then
     return
   end
-  if target.line and (not matches(buf, target.text) or target.line > api.nvim_buf_line_count(buf)) then
+  if target.line and (not M.matches(buf, target.text) or target.line > api.nvim_buf_line_count(buf)) then
     report_error("target buffer differs from the saved heading; save or reload it before following the link")
     return
   end
@@ -135,7 +135,7 @@ local function open_note(win, filename, target, request, source_stat, target_sta
     and api.nvim_get_current_buf() == buf
     and same_name()
   then
-    if target.line and matches(buf, target.text) and still_matches_disk() then
+    if target.line and M.matches(buf, target.text) and still_matches_disk() then
       api.nvim_win_set_cursor(win, { target.line, 0 })
     end
     api.nvim_set_option_value("buflisted", true, { buf = buf })

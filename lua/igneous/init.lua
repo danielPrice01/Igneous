@@ -15,16 +15,41 @@ local defaults = {
 local command = "IgneousToggle"
 local command_description = "Toggle Igneous rendering in the current Markdown buffer"
 local refresh_command = "IgneousRefresh"
+local bulk_tags_command = "IgneousBulkTags"
 local tags_command = "IgneousTags"
 local graph_command = "IgneousGraph"
 local local_graph_command = "IgneousLocalGraph"
 local graph_open_command = "IgneousGraphOpen"
 local follow_command = "IgneousFollowLink"
 local complete_command = "IgneousCompleteLink"
+local mermaid_command = "IgneousMermaid"
+local image_command = "IgneousImage"
+local pdf_command = "IgneousOpenPDF"
 local pick_command = "IgneousPick"
 local checkbox_command = "IgneousToggleCheckbox"
 local toc_command = "IgneousTOC"
+local library_command = "IgneousLibrary"
 local config, autocmds, presentation, backend, tags, graph_view, last_error, registered_commands
+local library, library_token
+local history = {}
+local function remember(buf)
+  if not config or not config.enabled or config.cli == false or vim.bo[buf].buftype ~= "" then
+    return
+  end
+  local name = api.nvim_buf_get_name(buf)
+  if not name:lower():match("%.md$") then
+    return
+  end
+  name = vim.fs.normalize(name, { expand_env = false })
+  for i, path in ipairs(history) do
+    if path == name then
+      table.remove(history, i)
+      break
+    end
+  end
+  table.insert(history, 1, name)
+  history[129] = nil
+end
 local attached = {}
 local insert_session = 0
 local toc_request = 0
@@ -495,6 +520,60 @@ function M.pick(kind, query, present, sort, preview)
   end
 end
 
+local function browse(request)
+  local options = config
+  if not options or not options.cli or not options.backend then
+    return report_backend_error("library disabled")
+  end
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  local name = api.nvim_buf_get_name(buf)
+  local cwd = vim.fn.getcwd()
+  library = library or require("igneous.library")
+  library.stop()
+  library_token = request
+  local function current()
+    return library_token == request
+      and config == options
+      and api.nvim_get_current_win() == win
+      and api.nvim_get_current_buf() == buf
+      and api.nvim_buf_get_name(buf) == name
+      and vim.fn.getcwd() == cwd
+  end
+  local function run(workspace, path)
+    if not current() then
+      return
+    end
+    if not workspace then
+      return report_backend_error("library workspace unavailable")
+    end
+    library.run({
+      root = workspace.path,
+      cli = options.cli,
+      history = history,
+      path = path,
+      current = current,
+      fail = report_backend_error,
+      open = function(relative)
+        with_workspace_note(workspace, relative, current, function(filename)
+          split_note(filename)
+        end)
+      end,
+    }, request.fargs)
+  end
+  if request.fargs[1] == "add" or request.fargs[1] == "remove" then
+    if name == "" then
+      return report_backend_error("open an indexed note first")
+    end
+    source_workspace(options.backend, name, current, run)
+  else
+    resolve_workspace(options.backend, cwd, current, function(root, canonical)
+      pin_graph_workspace(root, function(workspace)
+        run(workspace)
+      end, canonical)
+    end)
+  end
+end
+
 function resolve_workspace(executable, start, current, done)
   backend = backend or require("igneous.backend")
   backend.resolve_workspace(executable, start, function(root, err, canonical)
@@ -776,11 +855,16 @@ function M.setup(opts)
       command,
       refresh_command,
       tags_command,
+      bulk_tags_command,
       graph_command,
       local_graph_command,
       graph_open_command,
       follow_command,
       complete_command,
+      mermaid_command,
+      image_command,
+      pdf_command,
+      library_command,
       pick_command,
       checkbox_command,
       toc_command,
@@ -804,6 +888,14 @@ function M.setup(opts)
       complete = "dir",
       force = false,
     })
+    api.nvim_create_user_command(bulk_tags_command, function(request)
+      if not config.enabled or config.cli == false then
+        vim.notify("Igneous: tag edits are disabled", vim.log.levels.WARN)
+        return
+      end
+      tags = tags or require("igneous.tags")
+      tags.bulk(request.args, config.cli, eligible)
+    end, { desc = "Preview tag replacement in selected buffers", nargs = "+", force = false })
     api.nvim_create_user_command(tags_command, edit_tags, {
       desc = "Replace frontmatter tags with a JSON array of strings",
       nargs = "+",
@@ -839,6 +931,33 @@ function M.setup(opts)
       desc = "Complete the Markdown link destination in Insert mode",
       force = false,
     })
+    api.nvim_create_user_command(
+      library_command,
+      browse,
+      { nargs = "+", force = false, desc = "Browse recent notes, bookmarks and saved filters" }
+    )
+    api.nvim_create_user_command(mermaid_command, function()
+      if not eligible(api.nvim_get_current_buf()) then
+        vim.notify("Igneous: enable Igneous in a Markdown buffer to preview a diagram")
+        return
+      end
+      local active_config = config
+      require("igneous.mermaid").open(function()
+        return config == active_config
+      end)
+    end, { desc = "Preview a simple Mermaid flowchart as text", force = false })
+    api.nvim_create_user_command(image_command, function()
+      local active_config = config
+      require("igneous.image").open(active_config, function()
+        return active_config == config
+      end, source_workspace, report_backend_error)
+    end, { desc = "Preview a local Markdown image on the cursor line", force = false })
+    api.nvim_create_user_command(pdf_command, function()
+      local active_config = config
+      require("igneous.pdf").open(active_config, function()
+        return active_config == config
+      end, source_workspace, with_workspace_note, report_backend_error)
+    end, { desc = "Open the saved note's local PDF", force = false })
     api.nvim_create_user_command(pick_command, function(request)
       local kind, query = request.args:match("^%s*(%S+)%s*(.*)$")
       M.pick(kind, query ~= "" and query or nil, nil, nil, request.bang)
@@ -853,11 +972,16 @@ function M.setup(opts)
       [command] = existing[command],
       [refresh_command] = existing[refresh_command],
       [tags_command] = existing[tags_command],
+      [bulk_tags_command] = existing[bulk_tags_command],
       [graph_command] = existing[graph_command],
       [local_graph_command] = existing[local_graph_command],
       [graph_open_command] = existing[graph_open_command],
       [follow_command] = existing[follow_command],
       [complete_command] = existing[complete_command],
+      [mermaid_command] = existing[mermaid_command],
+      [image_command] = existing[image_command],
+      [pdf_command] = existing[pdf_command],
+      [library_command] = existing[library_command],
       [pick_command] = existing[pick_command],
       [checkbox_command] = existing[checkbox_command],
       [toc_command] = existing[toc_command],
@@ -866,6 +990,9 @@ function M.setup(opts)
       api.nvim_create_autocmd({ "FileType", "BufEnter", "BufWinEnter" }, {
         desc = "Check Igneous buffer eligibility",
         callback = function(event)
+          if event.event == "BufEnter" then
+            remember(event.buf)
+          end
           reconcile(event.buf)
         end,
       }),
@@ -892,6 +1019,9 @@ function M.setup(opts)
       api.nvim_create_autocmd("VimLeavePre", {
         desc = "Stop the Igneous workspace backend",
         callback = function()
+          if library then
+            library.stop()
+          end
           if backend then
             backend.stop()
           end
@@ -903,6 +1033,9 @@ function M.setup(opts)
     }
   end
 
+  if library then
+    library.stop()
+  end
   if backend and config and config.backend ~= options.backend then
     backend.stop()
   end
@@ -912,6 +1045,7 @@ function M.setup(opts)
   end
   local previous = config
   config, last_error = options, nil
+  remember(api.nvim_get_current_buf())
   if
     presentation
     and previous
@@ -937,6 +1071,10 @@ function M.teardown()
     return
   end
 
+  history = {}
+  if library then
+    library.stop()
+  end
   for _, id in ipairs(autocmds) do
     pcall(api.nvim_del_autocmd, id)
   end
@@ -947,6 +1085,12 @@ function M.teardown()
   if tags then
     tags.stop(true)
     tags = nil
+  end
+  if package.loaded["igneous.image"] then
+    require("igneous.image").stop()
+  end
+  if package.loaded["igneous.pdf"] then
+    require("igneous.pdf").stop()
   end
   if package.loaded["igneous.preview"] then
     require("igneous.preview").close()

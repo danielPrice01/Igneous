@@ -74,6 +74,7 @@ you actually used.
 | `year` | Integer publication year for the cited version; use `1950`, rather than `"1950"`, for numeric filtering |
 | `doi` | Verified DOI string, preferably the bare identifier |
 | `source_url` | Verified URL string for the cited version or its authoritative record |
+| `citation_verified` | Boolean true only after verifying the title, authors, year and any DOI or source URL. Clear after edits. See [bibliography and BibTeX](cli-contract.md#bibliography-and-bibtex-exchange). |
 | `citation` | Verified human-readable citation string |
 
 `list`, `search` and `grep` support `--year YEAR` and repeatable
@@ -84,6 +85,22 @@ returns decoded values, including legacy values of different YAML types.
 as `title` and `tags`; it does not enforce the research conventions,
 verify citations, normalize DOIs or fetch URLs. Research metadata and
 other workspace-specific keys remain ordinary YAML.
+
+### Local PDFs
+
+Optionally store one existing local PDF as a workspace-relative string, for
+example `pdf: "papers/Example paper.pdf"`. Use forward slashes and a literal
+filename. Absolute paths, URLs, traversal components, control characters,
+colons, backslashes, leading whitespace and paths longer than 4096 bytes are
+unsupported.
+
+In a saved Markdown note, `:IgneousOpenPDF` uses the backend to locate the
+workspace and the CLI to read indexed metadata. It checks the buffer against
+disk, rejects redirected paths, reserved directories, configured exclusions
+and nonportable components, requires a regular file starting with
+`%PDF-` and refuses executable PDFs on Unix. Only open trusted files. The
+header check cannot establish PDF safety, and the external viewer reopens
+the filename after validation. No note or attachment is modified by Igneous.
 
 ## Filtering and diagnostics
 

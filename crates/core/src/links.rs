@@ -32,7 +32,7 @@ impl Problem {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub path: String,
     pub heading_line: Option<usize>,
@@ -44,6 +44,15 @@ pub struct Link {
     pub line: usize,
     pub destination: String,
     pub target: Result<Target, Problem>,
+}
+
+/// Impact of a proposed rename on a local reference, without rewriting any source.
+pub struct RenameImpact {
+    pub source: String,
+    pub line: usize,
+    pub destination: String,
+    pub before: Result<Target, Problem>,
+    pub after: Result<Target, Problem>,
 }
 
 /// Result of resolving a cursor position in a saved Markdown note.
