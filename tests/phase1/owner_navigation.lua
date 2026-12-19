@@ -196,7 +196,11 @@ local scenarios = {
     check_index("oil-entry.md", true)
     local function find(name)
       local line
-      await("Oil lists " .. name, function()
+      await("Oil lists " .. name .. " in an editable buffer", function()
+        -- A reopened directory can show cached rows while Oil reloads it.
+        if vim.bo.filetype ~= "oil" or not vim.bo.modifiable then
+          return false
+        end
         for row = 1, api.nvim_buf_line_count(0) do
           local entry = oil.get_entry_on_line(0, row)
           if entry and entry.name == name then
