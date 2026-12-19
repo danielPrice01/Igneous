@@ -1,36 +1,21 @@
 local M = {}
 local api = vim.api
 local markdown = require("igneous.markdown")
-local query
 local recent
-
-local function top_level(heading)
-  local parent = heading:parent()
-  while parent and parent:type() == "section" do
-    parent = parent:parent()
-  end
-  return parent and parent:type() == "document"
-end
 
 local function fold_levels(buf)
   local snapshot = markdown.snapshot(buf, false)
   if not snapshot then
     return {}
   end
-  query = query or vim.treesitter.query.parse("markdown", "[(atx_heading) (setext_heading)] @heading")
+  local parsed = markdown.headings(snapshot)
+  if not parsed then
+    return {}
+  end
   local headings = {}
-  for _, tree in ipairs(snapshot.trees) do
-    for _, heading in query:iter_captures(tree:root(), snapshot.text) do
-      if top_level(heading) then
-        local marker = heading:type() == "atx_heading" and heading:named_child(0)
-          or heading:named_child(heading:named_child_count() - 1)
-        local level = marker and tonumber(marker:type():match("_h([1-6])_"))
-        if level then
-          local row = heading:start()
-          headings[row + 1] = level
-        end
-      end
-    end
+  for _, heading in ipairs(parsed) do
+    local row = heading.node:start()
+    headings[row + 1] = heading.level
   end
 
   local stack, levels = {}, {}

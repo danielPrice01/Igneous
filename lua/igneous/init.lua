@@ -22,9 +22,12 @@ local graph_open_command = "IgneousGraphOpen"
 local follow_command = "IgneousFollowLink"
 local complete_command = "IgneousCompleteLink"
 local pick_command = "IgneousPick"
+local checkbox_command = "IgneousToggleCheckbox"
+local toc_command = "IgneousTOC"
 local config, autocmds, presentation, backend, tags, graph_view, last_error, registered_commands
 local attached = {}
 local insert_session = 0
+local toc_request = 0
 
 local function record_error(err)
   last_error = tostring(err)
@@ -136,6 +139,35 @@ local function toggle()
     record_error(err)
     vim.notify("Igneous: rendering could not be toggled; see :checkhealth igneous", vim.log.levels.WARN)
   end
+end
+
+local function toggle_checkbox()
+  local buf = api.nvim_get_current_buf()
+  if not eligible(buf) then
+    vim.notify("Igneous: checkbox toggling is disabled for this buffer", vim.log.levels.WARN)
+    return
+  end
+  require("igneous.editor_actions").toggle_checkbox(buf, api.nvim_win_get_cursor(0)[1] - 1)
+end
+
+local function open_toc()
+  toc_request = toc_request + 1
+  local buf, win = api.nvim_get_current_buf(), api.nvim_get_current_win()
+  if not eligible(buf) then
+    vim.notify("Igneous: heading navigation is disabled for this buffer", vim.log.levels.WARN)
+    return
+  end
+  local request, options = toc_request, config
+  local tick, filetype = api.nvim_buf_get_changedtick(buf), vim.bo[buf].filetype
+  require("igneous.editor_actions").toc(buf, win, function()
+    return toc_request == request
+      and config == options
+      and api.nvim_get_current_win() == win
+      and api.nvim_get_current_buf() == buf
+      and eligible(buf)
+      and vim.bo[buf].filetype == filetype
+      and api.nvim_buf_get_changedtick(buf) == tick
+  end)
 end
 
 local function report_backend_error(err)
@@ -280,7 +312,7 @@ local function with_workspace_note(workspace, path, still_selected, open_note)
           return true
         end
         if unchanged() then
-          open_note(filename, unchanged)
+          open_note(filename, unchanged, stat)
         end
       end)
     )
@@ -324,11 +356,20 @@ local function open_graph_note()
 end
 
 local resolve_workspace, source_workspace
+local latest_pick
 
 --- Open a workspace picker. An optional presenter can use the same rows and
 --- selection handling as the default vim.ui.select.
-function M.pick(kind, query, present, sort)
+function M.pick(kind, query, present, sort, preview)
   local picker = require("igneous.picker")
+  if preview and require("igneous.preview").active() then
+    report_backend_error("return to the source window before starting another preview")
+    return
+  end
+  if preview and kind ~= "documents" and kind ~= "grep" then
+    report_backend_error("use :IgneousPick! documents [QUERY] or grep [TEXT]")
+    return
+  end
   if not picker.titles[kind] or (query and kind ~= "documents" and kind ~= "grep") then
     report_backend_error("use :IgneousPick documents [QUERY], grep [TEXT], labels, backlinks, or related")
     return
@@ -344,14 +385,26 @@ function M.pick(kind, query, present, sort)
     report_backend_error("picker sort needs a key string and optional descending boolean")
     return
   end
+  local token = {}
+  latest_pick = token
   present = present or vim.ui.select
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
   local name = api.nvim_buf_get_name(buf)
+  local cursor = api.nvim_win_get_cursor(win)
+  local tick = api.nvim_buf_get_changedtick(buf)
   local function current()
     return config == options
       and api.nvim_get_current_win() == win
       and api.nvim_get_current_buf() == buf
       and api.nvim_buf_get_name(buf) == name
+      and (
+        not preview
+        or (
+          token == latest_pick
+          and api.nvim_buf_get_changedtick(buf) == tick
+          and vim.deep_equal(cursor, api.nvim_win_get_cursor(win))
+        )
+      )
   end
   local function request(workspace, params)
     if not current() then
@@ -387,7 +440,11 @@ function M.pick(kind, query, present, sort)
             request(workspace, { kind = "documents", tag = item.tag, sort = sort })
             return
           end
-          with_workspace_note(workspace, item.path, current, function(filename, unchanged)
+          with_workspace_note(workspace, item.path, current, function(filename, unchanged, stat)
+            if preview then
+              require("igneous.preview").show(filename, stat, item, current, unchanged, report_backend_error)
+              return
+            end
             if split_note(filename, layout) and item.line and config == options and unchanged() then
               local opened = api.nvim_get_current_buf()
               if
@@ -725,12 +782,22 @@ function M.setup(opts)
       follow_command,
       complete_command,
       pick_command,
+      checkbox_command,
+      toc_command,
     }) do
       if existing[name] then
         error("igneous.setup: :" .. name .. " is already defined", 2)
       end
     end
     api.nvim_create_user_command(command, toggle, { desc = command_description, force = false })
+    api.nvim_create_user_command(checkbox_command, toggle_checkbox, {
+      desc = "Toggle the Markdown checkbox on the current line",
+      force = false,
+    })
+    api.nvim_create_user_command(toc_command, open_toc, {
+      desc = "Select a Markdown heading in the current buffer",
+      force = false,
+    })
     api.nvim_create_user_command(refresh_command, refresh, {
       desc = "Refresh an Igneous workspace with the Rust backend",
       nargs = "?",
@@ -774,8 +841,9 @@ function M.setup(opts)
     })
     api.nvim_create_user_command(pick_command, function(request)
       local kind, query = request.args:match("^%s*(%S+)%s*(.*)$")
-      M.pick(kind, query ~= "" and query or nil)
+      M.pick(kind, query ~= "" and query or nil, nil, nil, request.bang)
     end, {
+      bang = true,
       nargs = "+",
       desc = "Pick workspace documents, grep results, labels, backlinks, or related notes",
       force = false,
@@ -791,6 +859,8 @@ function M.setup(opts)
       [follow_command] = existing[follow_command],
       [complete_command] = existing[complete_command],
       [pick_command] = existing[pick_command],
+      [checkbox_command] = existing[checkbox_command],
+      [toc_command] = existing[toc_command],
     }
     autocmds = {
       api.nvim_create_autocmd({ "FileType", "BufEnter", "BufWinEnter" }, {
@@ -877,6 +947,9 @@ function M.teardown()
   if tags then
     tags.stop(true)
     tags = nil
+  end
+  if package.loaded["igneous.preview"] then
+    require("igneous.preview").close()
   end
   local closing_graph = graph_view
   graph_view = nil

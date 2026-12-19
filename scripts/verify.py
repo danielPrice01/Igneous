@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("infra", "nvim", "rust", "lua", "editor", "backend", "parity", "tags", "graph", "follow", "completion", "picker", "tui")
+CHECKS = ("infra", "contracts", "nvim", "rust", "lua", "editor", "backend", "parity", "tags", "graph", "follow", "completion", "picker", "tui")
 OWNER_TESTS = {
     "navigation": "owner_navigation.lua",
     "editing": "owner_editing.lua",
@@ -44,6 +44,8 @@ RUST_TESTS = {
     "D05": ("links",),
     "D06": ("links",),
     "D07": ("links",),
+    "D11": ("cli",),
+    "E05": ("cli",),
     "E01": ("cli",),
     "E02": ("cli",),
     "E03": ("cli",),
@@ -62,6 +64,8 @@ EDITOR_TESTS = {
     "A04": "phase5/tables.lua",
     "A05": "phase5/fenced_code.lua",
     "A06": "phase5/heading_folds.lua",
+    "A07": "phase6/checkbox.lua",
+    "A09": "phase6/toc.lua",
 }
 
 
@@ -168,7 +172,10 @@ def run_owner(directory, profile):
 
 
 def check_lua(directory):
-    paths = ("lua", "plugin", "tests/probes/nvim.lua", "tests/phase1", "tests/phase2", "tests/phase3", "tests/phase4", "tests/phase5")
+    paths = (
+        "lua", "plugin", "tests/probes/nvim.lua", "tests/phase1", "tests/phase2",
+        "tests/phase3", "tests/phase4", "tests/phase5", "tests/phase6",
+    )
     runtime = Path(os.environ.get("IGNEOUS_NVIM_RUNTIME", ""))
     if not runtime.is_absolute() or not (runtime / "lua/vim/_meta/api.lua").is_file():
         raise ValueError("set IGNEOUS_NVIM_RUNTIME to the Neovim 0.10.0 runtime directory")
@@ -186,6 +193,9 @@ def check_lua(directory):
 def run(selector, directory, feature):
     if selector == "infra":
         check(sys.executable, "-I", ROOT / "tests/test_verify.py")
+        check(sys.executable, "-I", ROOT / "tests/test_packaging.py")
+    elif selector == "contracts":
+        check(sys.executable, "-I", ROOT / "tests/test_contract_examples.py")
     elif selector == "editor":
         tests = [EDITOR_TESTS[feature]] if feature else list(EDITOR_TESTS.values())
         for test in tests:
@@ -210,7 +220,10 @@ def run(selector, directory, feature):
         workspace = directory / "notes"
         workspace.mkdir()
         if selector == "picker":
-            headless(ROOT / "tests/phase4/picker.lua", workspace, ROOT, executable)
+            if not feature:
+                headless(ROOT / "tests/phase4/picker.lua", workspace, ROOT, executable)
+            with tempfile.TemporaryDirectory(dir=directory) as preview:
+                headless(ROOT / "tests/phase6/preview.lua", Path(preview), ROOT, executable)
             return
         if selector == "follow":
             headless(ROOT / "tests/phase4/follow_link.lua", workspace, ROOT, executable)
@@ -249,7 +262,7 @@ def run(selector, directory, feature):
             check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--bin", "igneous",
                   "remote_opens_literal_filenames", "--", "--ignored", env=env)
             if os.name != "posix":
-                print("Interactive PTY test requires Unix; see 'Check the browser on Windows' in README.md.")
+                print("Interactive PTY test requires Unix; see Windows console steps in README.md.")
                 return
         packages = ["-p", "igneous"]
         if selector == "tui":
@@ -268,10 +281,12 @@ def run(selector, directory, feature):
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-backend", "--test", "protocol", "picker_reuses", env=env)
                 return
             targets = [arg for name in RUST_TESTS[feature] for arg in ("--test", name)]
-            package = "igneous" if feature in ("B07", "B09", "E01", "E02", "E03", "F01", "G04", "G05", "G06") else "igneous-core"
+            package = "igneous" if feature in ("B07", "B09", "D11", "E01", "E02", "E03", "E05", "F01", "G04", "G05", "G06") else "igneous-core"
             test_filter = {
                 "B07": "same_relative_note_stays_isolated",
                 "B09": "templates_",
+                "D11": "check_links_",
+                "E05": "duplicates_",
                 "E01": "research_template_",
                 "E02": "research_status_",
                 "E03": "research_provenance_",
@@ -279,6 +294,8 @@ def run(selector, directory, feature):
             }.get(feature)
             case = [test_filter] if test_filter else []
             check("cargo", "test", "--offline", "--locked", "-p", package, *targets, *case, env=env)
+            if feature == "D11":
+                check("cargo", "test", "--offline", "--locked", "-p", "igneous", "--bin", "igneous", "check_links_output_limits", env=env)
             if feature == "B01":
                 check("cargo", "test", "--offline", "--locked", "-p", "igneous-core", "--lib", "workspace::", env=env)
             if feature == "B06":
@@ -326,11 +343,13 @@ def main():
     os.environ.pop("IGNEOUS_CONFIG", None)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("selector", nargs="?", choices=("all", *CHECKS, "owner"), default="all")
-    parser.add_argument("feature", nargs="?", help="optional feature ID for backend, editor or rust, or owner profile")
+    parser.add_argument("feature", nargs="?", help="optional feature ID for backend, editor, picker, rust or owner profile")
     args = parser.parse_args()
     if args.feature:
-        if args.selector not in {"backend", "editor", "rust", "owner"}:
-            parser.error("a second argument is only valid with backend, editor, rust or owner")
+        if args.selector not in {"backend", "editor", "rust", "owner", "picker"}:
+            parser.error("a second argument is only valid with backend, editor, picker, rust or owner")
+        if args.selector == "picker" and args.feature != "D10":
+            parser.error(f"no picker test for {args.feature}")
         if args.selector == "backend" and args.feature != "B07":
             parser.error(f"no backend test for {args.feature}")
         if args.selector == "editor" and args.feature not in EDITOR_TESTS:

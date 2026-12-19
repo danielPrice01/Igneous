@@ -13,7 +13,7 @@ use igneous_core::{
     graph::Graph,
     index::Index,
     labels::Filter,
-    links::{self, CursorLink, Problem},
+    links::{self, CursorLink},
     watch::{RefreshGate, Watcher},
     workspace::Workspace,
 };
@@ -479,15 +479,7 @@ impl<W: Write> Session<W> {
             match result {
                 Ok(CursorLink::None) => self.result(id, Value::Null)?,
                 Ok(CursorLink::Unresolved(problem)) => {
-                    let code = match problem {
-                        Problem::InvalidDestination => "invalid_destination",
-                        Problem::EscapesWorkspace => "escapes_workspace",
-                        Problem::MissingNote => "missing_note",
-                        Problem::AmbiguousNote => "ambiguous_note",
-                        Problem::MissingHeading => "missing_heading",
-                        Problem::AmbiguousHeading => "ambiguous_heading",
-                    };
-                    self.result(id, json!({"problem":code}))?;
+                    self.result(id, json!({"problem":problem.code()}))?;
                 }
                 Ok(CursorLink::Resolved {
                     source_text,

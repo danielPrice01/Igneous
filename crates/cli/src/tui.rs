@@ -26,6 +26,15 @@ const LABEL_COLORS: [Color; 6] = [
     Color::Red,
 ];
 
+const LIGHT_BACKGROUND: [Color; 6] = [
+    Color::DarkCyan,
+    Color::DarkGreen,
+    Color::DarkYellow,
+    Color::DarkBlue,
+    Color::DarkMagenta,
+    Color::DarkRed,
+];
+
 struct Screen {
     output: Stdout,
     #[cfg(windows)]
@@ -178,6 +187,11 @@ pub fn run(
     server: Option<&OsStr>,
 ) -> io::Result<()> {
     let use_color = !no_color && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
+    let colors = if std::env::var("IGNEOUS_THEME").as_deref() == Ok("light") {
+        &LIGHT_BACKGROUND
+    } else {
+        &LABEL_COLORS
+    };
     let mut dimensions = terminal::size()?;
     #[cfg(unix)]
     let mut interrupts = signal_hook::iterator::Signals::new([
@@ -191,7 +205,12 @@ pub fn run(
     loop {
         let view = scope.as_ref().unwrap_or(&base);
         let nodes = browser.displayed_nodes(view);
-        browser.draw(&mut screen.output, view, dimensions, use_color)?;
+        browser.draw(
+            &mut screen.output,
+            view,
+            dimensions,
+            use_color.then_some(colors),
+        )?;
         loop {
             #[cfg(unix)]
             if let Some(signal) = interrupts.pending().next() {
@@ -448,7 +467,7 @@ impl Browser {
         output: &mut Stdout,
         view: &View<'_>,
         size: (u16, u16),
-        use_color: bool,
+        colors: Option<&[Color; 6]>,
     ) -> io::Result<()> {
         let (width, height) = size;
         let nodes = self.displayed_nodes(view);
@@ -486,7 +505,7 @@ impl Browser {
             row(output, width, 0, "Label legend", None)?;
             for (line, (label, count)) in (1..height - 1).zip(view.labels.iter().skip(offset)) {
                 let name = label.unwrap_or("(unlabeled)");
-                let color = label.filter(|_| use_color).map(label_color);
+                let color = label.and_then(|label| label_color(label, colors));
                 row(output, width, line, &format!("{name} ({count})"), color)?;
             }
             row(
@@ -542,9 +561,9 @@ impl Browser {
             let marker = if index == self.selected { '>' } else { ' ' };
             let mut text = format!("{marker} {}", note.path);
             let color = if self.graph {
-                note.primary_label().map(|label| {
+                note.primary_label().and_then(|label| {
                     text.push_str(&format!(" [{label}]"));
-                    label_color(label)
+                    label_color(label, colors)
                 })
             } else {
                 if !note.title.is_empty() {
@@ -553,7 +572,7 @@ impl Browser {
                 None
             };
             let line = (index - first + 1) as u16;
-            row(output, width, line, &text, color.filter(|_| use_color))?;
+            row(output, width, line, &text, color)?;
         }
 
         let footer = if self.graph {
@@ -590,11 +609,12 @@ fn outgoing<'a, 'b>(graph: &'a Graph<'b>, note: Option<&Document>) -> &'a [Edge<
     &graph.edges[start..end]
 }
 
-fn label_color(label: &str) -> Color {
+fn label_color(label: &str, colors: Option<&[Color; 6]>) -> Option<Color> {
+    let colors = colors?;
     let hash = label
         .bytes()
         .fold(0u64, |sum, byte| (sum * 31 + u64::from(byte)) % 2147483647);
-    LABEL_COLORS[hash as usize % LABEL_COLORS.len()]
+    Some(colors[hash as usize % colors.len()])
 }
 
 fn row(

@@ -1,3 +1,6 @@
 [workspace]
 members = ["crates/core", "crates/cli", "crates/backend"]
 resolver = "2"
+
+[workspace.package]
+license = "MIT"

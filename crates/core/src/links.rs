@@ -18,6 +18,20 @@ pub enum Problem {
     AmbiguousHeading,
 }
 
+impl Problem {
+    /// Stable machine-readable name shared by link diagnostics and navigation.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::InvalidDestination => "invalid_destination",
+            Self::EscapesWorkspace => "escapes_workspace",
+            Self::MissingNote => "missing_note",
+            Self::AmbiguousNote => "ambiguous_note",
+            Self::MissingHeading => "missing_heading",
+            Self::AmbiguousHeading => "ambiguous_heading",
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Target {
     pub path: String,

@@ -22,6 +22,23 @@ Find the binaries under `target/release` (`.exe` on Windows). Put them on
 `PATH` or set `cli` and `backend` to their absolute paths in
 `require("igneous").setup({ ... })`.
 
+For lazy.nvim, the following configuration builds both binaries inside the
+plugin directory and points Igneous at them. Cargo must be on Neovim’s
+`PATH` at install and update time. See [distribution](DISTRIBUTION.md)
+for toolchain requirements and offline builds.
+
+```lua
+return {
+  "danielPrice01/Igneous",
+  build = "cargo build --locked --release -p igneous -p igneous-backend",
+  opts = function(plugin)
+    local bin = plugin.dir .. "/target/release/"
+    local ext = vim.fn.has("win32") == 1 and ".exe" or ""
+    return { cli = bin .. "igneous" .. ext, backend = bin .. "igneous-backend" .. ext }
+  end,
+}
+```
+
 ## In Neovim
 
 Open a Markdown file to see rendered headings, links, lists, and code
@@ -44,6 +61,9 @@ for troubleshooting.
 
 | Command | What it does |
 | --- | --- |
+| `:IgneousToggleCheckbox` | Toggle the current task in one undo step. |
+| `:IgneousTOC` | Jump to a heading in this note. |
+| `:IgneousPick! grep TEXT` | Preview a saved match in a read-only split. Also supports `documents`. |
 | `:IgneousRefresh [DIR]` | Open or refresh the live workspace index. |
 | `:IgneousPick documents [QUERY]` | Find notes by title or path. The picker also supports grep, labels, backlinks, and related notes. |
 | `:IgneousGraph` | Browse the workspace graph in a split. |
@@ -64,9 +84,12 @@ igneous --workspace notes list --tag-all research
 igneous --workspace notes search "methods"
 igneous --workspace notes grep "experiment"
 igneous --workspace notes --json validate
+igneous --workspace notes --json check-links
+igneous --workspace notes --json duplicates
 igneous --workspace notes tui
 ```
 
+For darker graph labels on light backgrounds, set `IGNEOUS_THEME=light`.
 In the browser, press `Tab` for the graph, `Enter` to preview a note,
 `Esc` to return, and `q` to quit. Run `igneous --help` for the command
 list, or `igneous COMMAND --help` for a particular command.

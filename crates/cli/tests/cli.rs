@@ -1048,6 +1048,94 @@ fn inventory_help_and_version_do_not_need_a_workspace() {
 }
 
 #[test]
+fn check_links_reports_local_issues_and_observes_repairs() {
+    let fixture = Fixture::new();
+    for dir in ["deep", "other"] {
+        fs::create_dir(fixture.0.join(dir)).unwrap();
+    }
+    let source = "[[leaf]]\r\n[missing](lost.md)\r\n[bad anchor](deep/leaf.md#missing)\r\n[[deep/leaf#Repeat]]\r\n[escape](../outside.md)\r\n[bad path](deep%2Fleaf.md)\r\n[external](https://example.invalid/notes.md)\r\n[attachment](file.pdf)\r\n[valid](deep/leaf.md#repeat-1)\r\n";
+    fs::write(fixture.0.join("source.md"), source).unwrap();
+    fs::write(fixture.0.join("deep/leaf.md"), "# Repeat\n\n# Repeat\n").unwrap();
+    fs::write(fixture.0.join("other/leaf.md"), "# Other\n").unwrap();
+    fs::write(fixture.0.join("-extra.md"), "[missing](extra.md)").unwrap();
+    let report = fixture.machine(4, &["check-links", "source.md"]);
+    assert_eq!(report["code"], "failed_check");
+    let issues = json!([
+        {"path":"source.md","line":1,"destination":"leaf","code":"ambiguous_note"},
+        {"path":"source.md","line":2,"destination":"lost.md","code":"missing_note"},
+        {"path":"source.md","line":3,"destination":"deep/leaf.md#missing","code":"missing_heading"},
+        {"path":"source.md","line":4,"destination":"deep/leaf#Repeat","code":"ambiguous_heading"},
+        {"path":"source.md","line":5,"destination":"../outside.md","code":"escapes_workspace"},
+        {"path":"source.md","line":6,"destination":"deep%2Fleaf.md","code":"invalid_destination"},
+    ]);
+    assert_eq!(report["details"]["issues"], issues);
+    let all = fixture.machine(4, &["check-links"]);
+    let all = all["details"]["issues"].as_array().unwrap();
+    assert_eq!(all.len(), 7);
+    assert_eq!(all[0]["path"], "-extra.md");
+    assert_eq!(&all[1..], issues.as_array().unwrap());
+    let extra = fixture.machine(4, &["check-links", "--", "-extra.md"]);
+    assert_eq!(extra["details"]["issues"], json!([all[0]]));
+    assert_eq!(
+        fixture.machine(3, &["check-links", "absent.md"])["code"],
+        "io"
+    );
+    assert_eq!(
+        fixture.machine(2, &["check-links", "../outside.md"])["code"],
+        "usage"
+    );
+    assert_eq!(
+        fixture.machine(0, &["validate", "source.md"])["diagnostics"],
+        json!([])
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("source.md")).unwrap(),
+        source
+    );
+    fs::write(fixture.0.join("extra.md"), "# Now present").unwrap();
+    assert_eq!(
+        fixture.machine(0, &["check-links", "--", "-extra.md"])["issues"],
+        json!([])
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("-extra.md")).unwrap(),
+        "[missing](extra.md)"
+    );
+}
+
+#[test]
+fn check_links_rejects_incomplete_workspace_scans() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.0.join("source.md"),
+        "[heading](other.md#x)\n[[missing]]",
+    )
+    .unwrap();
+    for unusable in [
+        vec![0xff],
+        b"---\nunterminated: header\n".to_vec(),
+        format!(
+            "---\nkey: {}\n---\n# X\n[[broken]]\n",
+            "x".repeat(64 * 1024)
+        )
+        .into_bytes(),
+    ] {
+        fs::write(fixture.0.join("other.md"), unusable).unwrap();
+        for args in [&["check-links"][..], &["check-links", "source.md"]] {
+            let failure = fixture.machine(3, args);
+            assert_eq!(failure["code"], "io");
+            assert!(failure.get("details").is_none());
+        }
+    }
+    fs::write(fixture.0.join("other.md"), "---\nkey: [\n---\n# X\n").unwrap();
+    let issues = fixture.machine(4, &["check-links", "source.md"]);
+    assert_eq!(
+        issues["details"]["issues"],
+        json!([{"path":"source.md","line":2,"destination":"missing","code":"missing_note"}])
+    );
+}
+
+#[test]
 fn skill_inventory_matches_recursive_help_and_examples_run() {
     const SKILL: &str = include_str!("../../../.opencode/skills/knowledge-management/SKILL.md");
     let fixture = Fixture::new();
@@ -1493,4 +1581,53 @@ fn implicit_workspace_uses_the_nearest_vault_and_explicit_root_wins() {
         run(&["--workspace", ".", "--json", "refresh"])["data"]["documents"],
         1
     );
+}
+
+#[test]
+fn duplicates_groups_explicit_fields_without_modifying_notes() {
+    let fixture = Fixture::new();
+    let scan = || fixture.machine(0, &["duplicates"]);
+    assert_eq!(scan(), json!({"groups":[],"skipped":[]}));
+    let notes = [
+        (
+            "a.md",
+            "---\ndoi: 10.1234/Test\nidentifier: ' ARXIV:1234.5 '\ntitle: Wind  ÉTUDES\n---\n",
+        ),
+        (
+            "b.md",
+            "---\ndoi: HTTPS://doi.org/10.1234/TEST\nidentifier: arxiv:1234.5\ntitle: Other\n---\n",
+        ),
+        ("c.md", "---\ndoi: 'doi: 10.1234/test'\n---\n"),
+        (
+            "d.md",
+            "---\ndoi: 10.1234/different\ntitle: wind études\n---\n",
+        ),
+        ("Other.md", "No metadata"),
+        ("bad.md", "---\ntitle: Other\ntitle: Other\n---\n"),
+        (
+            "x.md",
+            "---\ndoi: pending\nidentifier: []\ntitle: ' '\n---\n",
+        ),
+        (
+            "y.md",
+            "---\ndoi: pending\nidentifier: []\ntitle: ' '\n---\n",
+        ),
+    ];
+    for (name, source) in notes {
+        fs::write(fixture.0.join(name), source).unwrap();
+    }
+    assert_eq!(
+        scan(),
+        json!({"groups":[
+        {"field":"doi","value":"10.1234/test","paths":["a.md","b.md","c.md"]},
+        {"field":"identifier","value":"arxiv:1234.5","paths":["a.md","b.md"]},
+        {"field":"title","value":"wind études","paths":["a.md","d.md"]}],
+        "skipped":["bad.md"]})
+    );
+    assert_eq!(fixture.machine(2, &["duplicates", "a.md"])["code"], "usage");
+    for (name, source) in notes {
+        assert_eq!(fs::read_to_string(fixture.0.join(name)).unwrap(), source);
+    }
+    fs::remove_file(fixture.0.join("a.md")).unwrap();
+    assert_eq!(scan()["groups"].as_array().unwrap().len(), 1);
 }

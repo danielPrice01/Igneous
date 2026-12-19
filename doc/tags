@@ -5,8 +5,10 @@
 :IgneousLocalGraph	igneous.txt	/*:IgneousLocalGraph*
 :IgneousPick	igneous.txt	/*:IgneousPick*
 :IgneousRefresh	igneous.txt	/*:IgneousRefresh*
+:IgneousTOC	igneous.txt	/*:IgneousTOC*
 :IgneousTags	igneous.txt	/*:IgneousTags*
 :IgneousToggle	igneous.txt	/*:IgneousToggle*
+:IgneousToggleCheckbox	igneous.txt	/*:IgneousToggleCheckbox*
 igneous-commands	igneous.txt	/*igneous-commands*
 igneous-folds	igneous.txt	/*igneous-folds*
 igneous-setup	igneous.txt	/*igneous-setup*

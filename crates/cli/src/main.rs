@@ -152,9 +152,17 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
     };
     let snapshot = Index::build(&workspace, &[]).and_then(|index| {
         if let Some(error) = index.diagnostics().iter().find(|diagnostic| {
-            command != Command::Tui
-                && diagnostic.code == "read_failed"
-                && single_note.is_none_or(|path| diagnostic.path == path)
+            (command == Command::CheckLinks
+                && matches!(
+                    diagnostic.code,
+                    "document_limit"
+                        | "invalid_utf8"
+                        | "frontmatter_limit"
+                        | "unterminated_frontmatter"
+                ))
+                || (command != Command::Tui
+                    && diagnostic.code == "read_failed"
+                    && single_note.is_none_or(|path| diagnostic.path == path))
         }) {
             return Err(io::Error::other(format!(
                 "{}: {}",
@@ -243,6 +251,19 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
             }
             Ok(document_report(documents))
         }
+        Command::Duplicates => {
+            let report = igneous_core::duplicates::candidates(&index);
+            let mut groups = Vec::new();
+            let mut lines = Vec::new();
+            for ((field, value), paths) in report.groups {
+                lines.push(format!("Candidate {field} {value}  {}", paths.join("  ")));
+                groups.push(json!({"field":field,"value":value,"paths":paths}));
+            }
+            for path in &report.skipped {
+                lines.push(format!("Skipped {path} (metadata unavailable)"));
+            }
+            Ok((json!({"groups":groups,"skipped":report.skipped}), lines))
+        }
         Command::Tags => {
             let tags: BTreeSet<_> = index
                 .documents(Filter::default())
@@ -254,6 +275,7 @@ fn execute(root: Option<PathBuf>, command: Command, options: Options) -> Result<
             &index,
             options.operand.as_deref().expect("related requires PATH"),
         ),
+        Command::CheckLinks => check_links(&index, options.operand.as_deref()),
         Command::Inspect | Command::Validate => {
             inspect(&index, command, options.operand.as_deref())
         }
@@ -339,6 +361,60 @@ fn related_report(index: &Index, path: &str) -> Result<Report, Failure> {
         lines.push("  (no suggestions)".into());
     }
     Ok((json!({"source":path,"related":rows}), lines))
+}
+
+fn exceeds_link_issue_limit(rows: usize, text_bytes: usize) -> bool {
+    rows > 100_000 || text_bytes > 16 * 1024 * 1024
+}
+
+#[cfg(test)]
+#[test]
+fn check_links_output_limits() {
+    assert!(!exceeds_link_issue_limit(100_000, 16_777_216));
+    assert!(exceeds_link_issue_limit(100_001, 16_777_216));
+    assert!(exceeds_link_issue_limit(100_000, 16_777_217));
+}
+
+fn check_links(index: &Index, path: Option<&str>) -> Result<Report, Failure> {
+    let mut documents = index
+        .documents(Filter::default())
+        .filter(|doc| path.is_none_or(|path| doc.path == path))
+        .peekable();
+    if let Some(path) = path {
+        if documents.peek().is_none() {
+            return Err(Failure::io(format!("note not found: {path}")));
+        }
+    }
+    let mut issues = Vec::new();
+    let mut lines = Vec::new();
+    let mut bytes = 0;
+    for document in documents {
+        for link in index.links().outgoing(&document.path) {
+            let Err(problem) = link.target else { continue };
+            bytes += link.source.len() + link.destination.len();
+            if exceeds_link_issue_limit(issues.len() + 1, bytes) {
+                return Err(Failure::io("link issue result exceeds the output limit"));
+            }
+            let code = problem.code();
+            issues.push(json!({
+                "path": link.source, "line": link.line,
+                "destination": link.destination, "code": code,
+            }));
+            lines.push(format!(
+                "{}:{}: {code}: {}",
+                link.source, link.line, link.destination
+            ));
+        }
+    }
+    let data = json!({"issues":issues});
+    if lines.is_empty() {
+        Ok((data, vec!["No unresolved local links.".into()]))
+    } else {
+        Err(
+            Failure::new(4, "failed_check", "unresolved local links".into())
+                .with_details(data, lines),
+        )
+    }
 }
 
 fn inspect(index: &Index, command: Command, path: Option<&str>) -> Result<Report, Failure> {

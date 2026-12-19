@@ -12,9 +12,11 @@ pub enum Command {
     Grep,
     Graph,
     Tags,
+    Duplicates,
     Inspect,
     Related,
     Validate,
+    CheckLinks,
     New,
     Tui,
 }
@@ -56,6 +58,7 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
         " [FILTER ...]",
         "Show documents and directed links",
     ),
+    (Command::Duplicates, "duplicates", "", "Show candidate duplicate notes by DOI, identifier or title"),
     (Command::Tags, "tags", "", "List distinct labels"),
     (
         Command::Inspect,
@@ -74,6 +77,12 @@ const COMMANDS: &[(Command, &str, &str, &str)] = &[
         "validate",
         " [PATH]",
         "Validate one note or the workspace",
+    ),
+    (
+        Command::CheckLinks,
+        "check-links",
+        " [PATH]",
+        "Check explicit local Markdown and wiki links",
     ),
     (
         Command::New,
@@ -196,11 +205,14 @@ pub fn help(command: Option<Command>) -> String {
             }
             if matches!(
                 command,
-                Command::Inspect | Command::Related | Command::Validate
+                Command::Inspect | Command::Related | Command::Validate | Command::CheckLinks
             ) {
                 text.push_str("\nPATH is a workspace-relative note identifier. Use -- before a PATH starting with -.\n");
                 if matches!(command, Command::Validate) {
                     text.push_str("Without PATH, validate all indexed notes.\n");
+                }
+                if command == Command::CheckLinks {
+                    text.push_str("Without PATH, check links from all indexed notes. Exit 4 reports unresolved links.\n");
                 }
             }
             text
@@ -403,7 +415,11 @@ pub fn parse(
                 values.push(tag);
             }
         }
-        Command::New | Command::Inspect | Command::Related | Command::Validate => {
+        Command::New
+        | Command::Inspect
+        | Command::Related
+        | Command::Validate
+        | Command::CheckLinks => {
             if command == Command::New {
                 options.template = Some(
                     arguments
@@ -430,11 +446,11 @@ pub fn parse(
                 } else {
                     note_id(Path::new(text))?
                 });
-            } else if command != Command::Validate {
+            } else if !matches!(command, Command::Validate | Command::CheckLinks) {
                 return Err(format!("{name} requires PATH"));
             }
         }
-        Command::Doctor | Command::Refresh | Command::Tags => {}
+        Command::Doctor | Command::Refresh | Command::Tags | Command::Duplicates => {}
     }
     if arguments.next().is_some() {
         return Err("unexpected argument; use COMMAND --help".into());

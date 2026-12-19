@@ -106,6 +106,28 @@ COMMANDS                                                    *igneous-commands*
 :IgneousToggle          Toggle rendering for the current eligible buffer.
                         The setting lasts until that buffer is detached.
 
+                                                       *:IgneousToggleCheckbox*
+:IgneousToggleCheckbox Toggle the Markdown task-list checkbox on the cursor
+                        line, regardless of cursor column. `[ ]` becomes
+                        `[x]`; `[x]` and `[X]` become `[ ]`. This changes one
+                        character in one undo step. Use |:write| to save it.
+                        Text outside the task marker is unchanged. Read-only,
+                        unmodifiable, and undo-disabled buffers are skipped.
+
+                                                                  *:IgneousTOC*
+:IgneousTOC             Select an ATX or Setext document heading using
+                        |vim.ui.select()| and jump to its source line in the
+                        same window. Levels are indented; line numbers
+                        distinguish repeated titles. Headings inside quotes,
+                        lists, and code examples are excluded. If the buffer
+                        changes or the original window or buffer is no longer
+                        current, reopen the selector. Folds are left as they
+                        are; use |zv| to reveal a folded heading if needed.
+
+Both commands work on eligible Markdown buffers, including unsaved notes,
+and use only the Markdown block parser. They skip buffers above 2,000 lines
+or 64 KiB and install no mappings.
+
                                                                *:IgneousRefresh*
 :IgneousRefresh [DIR]   Scan the selected workspace and report its note count.
                         Without DIR use the shared workspace configuration,
@@ -206,7 +228,7 @@ COMMANDS                                                    *igneous-commands*
 <
 
                                                                   *:IgneousPick*
-:IgneousPick KIND [QUERY]
+:IgneousPick[!] KIND [QUERY]
                         Select from workspace results using |vim.ui.select()|.
                         KIND is documents, grep, labels, backlinks or related.
                         Documents optionally takes a fuzzy title/path query.
@@ -216,6 +238,12 @@ COMMANDS                                                    *igneous-commands*
                         Backlinks and related use the current saved note;
                         related results show their scoring evidence.
                         Selected notes open in a split. No mappings are set.
+                        Use :IgneousPick! documents or :IgneousPick! grep
+                        with the same query syntax for a read-only preview
+                        of saved text. Use :close to dismiss. Shows up to
+                        nine lines from the start or around the grep match,
+                        clipped at 240 characters per line. Files larger
+                        than 256 KiB and changed matches are refused.
                         With Telescope installed, load the optional extension:
                           require("telescope").load_extension("igneous")
                         Then use `:Telescope igneous documents` (or another KIND).

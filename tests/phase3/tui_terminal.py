@@ -121,7 +121,7 @@ class Terminal:
 
 
 @contextmanager
-def launch(binary, workspace, *filters, config=None, explicit=None):
+def launch(binary, workspace, *filters, config=None, explicit=None, theme=None, no_color=False):
     master, slave = os.openpty()
     try:
         terminal = Terminal(master)
@@ -130,9 +130,15 @@ def launch(binary, workspace, *filters, config=None, explicit=None):
         env.pop("IGNEOUS_CONFIG", None)
         if config is not None:
             env["IGNEOUS_CONFIG"] = str(config)
+        env.pop("NO_COLOR", None)
+        env.pop("IGNEOUS_THEME", None)
+        if theme is not None:
+            env["IGNEOUS_THEME"] = theme
+        if no_color:
+            env["NO_COLOR"] = "1"
         override = ["--workspace", explicit] if explicit is not None else []
         terminal.process = subprocess.Popen(
-            [binary, *override, "tui", "--no-color", *filters],
+            [binary, *override, "tui", *(["--no-color"] if theme is None else []), *filters],
             cwd=workspace,
             env=env,
             stdin=slave,
@@ -163,6 +169,26 @@ def check_metadata_sort(binary, workspace):
         terminal.expect("return to sorted list keeps selection", b"Documents (4)",
                         after=terminal.send(b"\t"), pattern=rb"> c\.md.*d\.md.*a\.md.*b\.md")
         terminal.expect_clean_exit(b"q")
+
+
+def check_theme(binary, workspace):
+    for theme, disabled, flag, expected in [
+        ("light", False, [], range(1, 7)),
+        ("dark", False, [], range(9, 15)),
+        ("unknown", False, [], range(9, 15)),
+        ("light", True, [], None),
+        ("light", False, ["--no-color"], None),
+    ]:
+        with launch(binary, workspace, *flag, theme=theme, no_color=disabled) as terminal:
+            terminal.expect("theme start", b"Documents")
+            start = terminal.send(b"\t")
+            terminal.expect("theme graph", b"[paper]", after=start)
+            colors = re.findall(rb"\x1b\[38;5;(\d+)m", terminal.output[start:])
+            if expected is None:
+                assert not colors, colors
+            else:
+                assert colors and all(int(c) in expected for c in colors), (theme, colors)
+            terminal.expect_clean_exit(b"q")
 
 
 def check_browsing(binary, workspace):
@@ -409,6 +435,7 @@ def main():
         target_path = workspace / TARGET.decode()
         source_path.write_bytes(source)
         target_path.write_bytes(target)
+        check_theme(args.binary, workspace)
         check_browsing(args.binary, workspace)
         assert source_path.read_bytes() == source and target_path.read_bytes() == target
 
