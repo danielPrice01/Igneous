@@ -52,6 +52,28 @@ if not feature or feature == "D08" then
   vim.cmd("edit alpha \\%.md")
   run("recent")
   assert(#items == 2 and items[1].path == "alpha %.md")
+  -- A buffer may use a directory alias (including Windows 8.3 names)
+  -- while the workspace and index use canonical paths.
+  local uv = vim.uv --[[@as table]]
+  if uv.fs_symlink(vim.fn.getcwd(), "../alias", { dir = true }) then
+    vim.fn.writefile({ "# Added through alias" }, "alias-note.md")
+    items, notice = nil, nil
+    require("igneous.library").run({
+      root = vim.fs.normalize(uv.fs_realpath(".")),
+      cli = cli,
+      history = { vim.fs.joinpath(vim.fs.dirname(vim.fn.getcwd()), "alias", "alias-note.md") },
+      current = function()
+        return true
+      end,
+      fail = error,
+    }, { "recent" })
+    assert(vim.wait(5000, function()
+      return items ~= nil or notice ~= nil
+    end))
+    assert(items and items[1].path == "alias-note.md", "alias was lost from recent notes")
+    vim.fn.delete("alias-note.md")
+    vim.cmd("edit alpha \\%.md")
+  end
   vim.fn.delete("beta.md")
   run("recent")
   assert(#items == 1)

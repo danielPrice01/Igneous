@@ -1997,16 +1997,24 @@ fn graph_export_repeats_bytes_on_cycles_and_reports_closed_output() {
     let first = fixture.cli(&args);
     assert!(first.status.success());
     assert_eq!(first.stdout, fixture.cli(&args).stdout);
-    // Wait until the reader exits so the exporter sees a broken pipe
-    // independent of the scheduler and the platform's pipe capacity.
-    let mut reader = fixture
-        .configured_cli(&["--version"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let writer = reader.stdin.take().unwrap();
-    assert!(reader.wait().unwrap().success());
+    // An inherited pipe can still accept a small write after the reader
+    // exits on Windows. Use a real handle without write access there.
+    #[cfg(windows)]
+    let writer = fs::File::open(fixture.0.join("a.md")).unwrap();
+    #[cfg(not(windows))]
+    let writer = {
+        // Wait until the reader exits so the exporter sees a broken pipe
+        // independent of the scheduler and the platform's pipe capacity.
+        let mut reader = fixture
+            .configured_cli(&["--version"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let writer = reader.stdin.take().unwrap();
+        assert!(reader.wait().unwrap().success());
+        writer
+    };
     let status = fixture
         .configured_cli(&args)
         .env_remove("IGNEOUS_CONFIG")

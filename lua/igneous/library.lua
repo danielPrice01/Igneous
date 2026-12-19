@@ -140,21 +140,41 @@ local function query(cli, root, args, done)
   end
 end
 
-local function recent(history, root)
+-- The backend canonicalizes the root. Session buffers can still contain
+-- short Windows directory names or aliases. Resolve the bounded history
+-- only on request, keeping recency independent of completion order.
+local function recent(ctx, done)
+  local prefix = ctx.root:gsub("/$", "") .. "/"
+  local history = vim.list_slice(ctx.history)
   local paths = {}
-  local prefix = root:gsub("/$", "") .. "/"
   local function visit(path)
-    if vim.startswith(path, prefix) then
-      paths[#paths + 1] = path:sub(#prefix + 1)
+    if path then
+      path = vim.fs.normalize(path, { expand_env = false })
+      if vim.startswith(path, prefix) then
+        paths[#paths + 1] = path:sub(#prefix + 1)
+      end
     end
   end
-  for _, path in ipairs(history) do
-    visit(path)
+  local function next_path(i)
+    if not ctx.current() then
+      return
+    end
+    if i > #history then
+      for _, path in ipairs(vim.v.oldfiles) do
+        visit(path)
+      end
+      done(paths)
+      return
+    end
+    uv.fs_realpath(
+      history[i],
+      vim.schedule_wrap(function(_, path)
+        visit(path)
+        next_path(i + 1)
+      end)
+    )
   end
-  for _, path in ipairs(vim.v.oldfiles) do
-    visit(vim.fs.normalize(path, { expand_env = false }))
-  end
-  return paths
+  next_path(1)
 end
 
 function M.run(ctx, args)
@@ -246,28 +266,34 @@ function M.run(ctx, args)
       table.insert(state.bookmarks, path)
       return save("bookmark saved")
     end
-    if action ~= "open" then
-      rows = {}
-      local paths = action == "recent" and recent(ctx.history, root) or state.bookmarks
-      for _, path in ipairs(paths) do
-        if indexed[path] then
-          rows[#rows + 1] = indexed[path]
-          indexed[path] = nil
+    local function show(paths)
+      if paths then
+        rows = {}
+        for _, path in ipairs(paths) do
+          if indexed[path] then
+            rows[#rows + 1] = indexed[path]
+            indexed[path] = nil
+          end
         end
       end
-    end
-    if #rows == 0 then
-      return vim.notify("Igneous: empty library result")
-    end
-    vim.ui.select(
-      rows,
-      { prompt = "Igneous " .. action, format_item = require("igneous.picker").format },
-      function(choice)
-        if ctx.current() and choice and vim.tbl_contains(rows, choice) then
-          ctx.open(choice.path)
-        end
+      if #rows == 0 then
+        return vim.notify("Igneous: empty library result")
       end
-    )
+      vim.ui.select(
+        rows,
+        { prompt = "Igneous " .. action, format_item = require("igneous.picker").format },
+        function(choice)
+          if ctx.current() and choice and vim.tbl_contains(rows, choice) then
+            ctx.open(choice.path)
+          end
+        end
+      )
+    end
+    if action == "recent" then
+      recent(ctx, show)
+    else
+      show(action == "bookmarks" and state.bookmarks or nil)
+    end
   end)
 end
 
