@@ -116,8 +116,16 @@ if not feature or feature == "B12" then
   run("open papers", "empty")
   run("forget papers", "removed")
   run("open papers", "unknown")
-  local files = vim.fn.globpath(tostring(vim.fn.stdpath("state")), "igneous/*.json", false, true)
-  assert(#files == 1)
+  -- globpath interprets a search path, including separators and escapes.
+  -- Enumerate the literal state directory and check workspace isolation.
+  local dir = vim.fs.joinpath(tostring(vim.fn.stdpath("state")), "igneous")
+  local files = {}
+  for _, name in ipairs(vim.fn.readdir(dir)) do
+    if name:match("%.json$") then
+      files[#files + 1] = vim.fs.joinpath(dir, name)
+    end
+  end
+  assert(#files == 1, vim.inspect(files))
   vim.fn.writefile({ "locked" }, files[1] .. ".lock")
   run("save busy --year 2024", "busy")
   assert(vim.fn.readfile(files[1] .. ".lock")[1] == "locked")
