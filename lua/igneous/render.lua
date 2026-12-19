@@ -6,6 +6,7 @@ local parse_query = vim.treesitter.query.parse
 local markdown = require("igneous.markdown")
 
 ---@class IgneousRenderOptions
+---@field reading_view? boolean
 ---@field render_math? boolean
 ---@field render_tables? boolean
 ---@field render_code? boolean
@@ -43,7 +44,13 @@ local inline_source = [[
   [(full_reference_link) (collapsed_reference_link) (shortcut_link)] @reference
 ]]
 
-local block_query, inline_query
+local reading_source = [[
+  [(emphasis_delimiter) (code_span_delimiter)] @hide
+  (inline_link ["[" "]" "(" (link_destination) ")"] @hide)
+  (html_tag) @tag
+]]
+
+local block_query, inline_query, reading_query
 local table_query, math_query
 
 local function optional_query(language, source)
@@ -80,6 +87,42 @@ local function marker(buf, node, group)
   })
 end
 
+-- Anchor replacements to the parser's original byte ranges. Inline virtual
+-- text makes room for the replacement without covering adjacent source.
+local function replacements(buf, lines, widths)
+  return function(row, col, last, text, group)
+    if widths and lines[row + 1]:find("|", 1, true) then
+      local raw = lines[row + 1]:sub(col + 1, last)
+      widths[row] = widths[row] or {}
+      widths[row][col] = vim.fn.strdisplaywidth(text or "") - vim.fn.strdisplaywidth(raw)
+    end
+    api.nvim_buf_set_extmark(buf, namespace, row, col, {
+      end_col = last,
+      conceal = "",
+      virt_text = text and { { text, group } } or nil,
+      virt_text_pos = text and "inline" or nil,
+      priority = 110,
+    })
+  end
+end
+
+local function heading_marker(node, line, level, replace)
+  local first = node:named_child(0)
+  local row, col, _, last = first:range()
+  if node:type() == "atx_heading" then
+    replace(row, col, last, "H" .. level, "Title")
+    local closing = line:find("%s#+%s*$", last + 1)
+    if closing then
+      replace(row, closing - 1, #line)
+    end
+  else
+    replace(row, col, col, "H" .. level .. " ", "Title")
+    local underline = node:named_child(node:named_child_count() - 1)
+    local r, c, _, e = underline:range()
+    replace(r, c, e)
+  end
+end
+
 local function reference_key(label)
   local normalized = label:gsub("%s+", " ")
   return vim.fn.tolower(vim.trim(normalized))
@@ -108,7 +151,8 @@ function M.paint(buf, options)
   local definitions = {}
   local fenced = options and options.render_code and not vim.b[buf].ts_highlight and {} or nil
   local tables = options and options.render_tables and require("igneous.render_table") or nil
-  local table_budget = tables and tables.cell_budget or 0
+  local widths = tables and {} or nil
+  local replace = options and options.reading_view and replacements(buf, snapshot.lines, widths) or nil
   if tables and table_query == nil then
     table_query = optional_query("markdown", "(pipe_table) @table")
   end
@@ -120,6 +164,9 @@ function M.paint(buf, options)
         definitions[reference_key(text:sub(2, -2))] = true
       elseif capture:find("^markup%.heading%.") then
         highlight(buf, node, "@" .. capture, 90, snapshot.lines)
+        if replace then
+          heading_marker(node, snapshot.lines[node:start() + 1], capture:sub(-1), replace)
+        end
       elseif capture == "bullet" then
         marker(buf, node, "@markup.list")
       elseif capture == "quote_marker" then
@@ -146,11 +193,18 @@ function M.paint(buf, options)
         highlight(buf, node, "@" .. capture, 90)
       end
     end
-    if tables and table_query and table_budget > 0 then
-      for _, node in table_query:iter_captures(tree:root(), source) do
-        table_budget = table_budget - tables.paint(buf, namespace, node, snapshot.lines, table_budget)
-        if table_budget == 0 then
-          break
+  end
+
+  -- Measure table cells after inline formatting has determined display widths.
+  local function align_tables()
+    if tables and table_query then
+      local remaining = tables.cell_budget
+      for _, tree in ipairs(snapshot.trees) do
+        for _, node in table_query:iter_captures(tree:root(), source) do
+          remaining = remaining - tables.paint(buf, namespace, node, snapshot.lines, remaining, widths)
+          if remaining == 0 then
+            return
+          end
         end
       end
     end
@@ -164,13 +218,38 @@ function M.paint(buf, options)
   -- own Markdown language subtree.
   local inline = parser:children().markdown_inline
   if not inline then
-    return
+    align_tables()
+    return replace ~= nil
   end
   inline_query = inline_query or parse_query("markdown_inline", inline_source)
   if options and options.render_math and math_query == nil then
     math_query = optional_query("markdown_inline", "(latex_block) @math")
   end
+  if replace and reading_query == nil then
+    reading_query = optional_query("markdown_inline", reading_source)
+  end
   for _, tree in ipairs(inline:trees()) do
+    if replace and reading_query then
+      local open
+      for id, node in reading_query:iter_captures(tree:root(), source) do
+        local row, col, last_row, last = node:range()
+        if reading_query.captures[id] == "hide" then
+          if row == last_row then
+            replace(row, col, last)
+          end
+        else
+          local tag = vim.treesitter.get_node_text(node, source):lower()
+          if tag == "<u>" then
+            open = { row, col, last }
+          elseif tag == "</u>" and open and open[1] == row then
+            replace(row, open[2], open[3])
+            replace(row, col, last)
+            api.nvim_buf_set_extmark(buf, namespace, row, open[3], { end_col = col, hl_group = "Underlined" })
+            open = nil
+          end
+        end
+      end
+    end
     for id, node in inline_query:iter_captures(tree:root(), source) do
       local capture = inline_query.captures[id]
       if capture == "reference" then
@@ -179,7 +258,19 @@ function M.paint(buf, options)
         if text_node then
           local label_text = label and vim.treesitter.get_node_text(label, source):sub(2, -2)
             or vim.treesitter.get_node_text(text_node, source)
-          if definitions[reference_key(label_text)] then
+          local row, col, last_row, last = node:range()
+          local line = snapshot.lines[row + 1]
+          if
+            replace
+            and node:type() == "shortcut_link"
+            and row == last_row
+            and line:sub(col, col) == "["
+            and line:sub(last + 1, last + 1) == "]"
+          then
+            replace(row, col - 1, col + 1)
+            replace(row, last - 1, last + 1)
+            highlight(buf, text_node, "@markup.link.label", 100)
+          elseif definitions[reference_key(label_text)] then
             highlight(buf, text_node, "@markup.link.label", 100)
           end
         end
@@ -191,12 +282,14 @@ function M.paint(buf, options)
       local ranges
       for _, node in math_query:iter_captures(tree:root(), source) do
         ranges = ranges or tree:included_ranges(true)
-        if require("igneous.render_math").paint(buf, namespace, node, source, ranges) then
+        if require("igneous.render_math").paint(node, source, ranges, replace) then
           highlight(buf, node, "@markup.math", 90)
         end
       end
     end
   end
+  align_tables()
+  return replace ~= nil
 end
 
 return M

@@ -485,6 +485,7 @@ Setup is optional. This Lua configuration explicitly applies the defaults:
 require("igneous").setup({
   enabled = true,
   filetypes = { "markdown" },
+  reading_view = true,
   render_math = false,
   render_tables = false,
   render_code = false,
@@ -495,10 +496,15 @@ require("igneous").setup({
 })
 ```
 
+Normal mode hides formatting marks, shows heading levels and displays link
+labels. Insert and Visual modes reveal the editable source. For highlights
+without temporary window conceal settings, use `reading_view = false`.
+
 Set `render_math`, `render_tables`, or `render_code` to `true` to opt into
-Normal-mode math previews, pipe-table alignment, or fenced-code coloring,
-respectively. Math preserves readable TeX when it cannot preview a symbol
-and never runs LaTeX. Alignment adds display spaces without editing table
+Unicode math, pipe-table alignment, or fenced-code coloring. The reading
+view replaces supported TeX in place for display only. Unsupported math
+stays readable as source. Igneous never runs LaTeX.
+Alignment adds display spaces without editing table
 source. Fenced-code colors require the language's installed Tree-sitter
 parser and queries; when Neovim is already providing the colors, Igneous
 leaves that highlighting in place. See `:help igneous-setup` for display

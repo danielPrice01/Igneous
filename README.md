@@ -84,10 +84,10 @@ nvim Methods/Counting.md
 ```
 
 1. Scroll to **Paired observations**. Press `i`, then `Esc`. Look at the
-   heading backgrounds and the spacing between table columns.
+   heading labels, bold text, table columns and the formula below them.
 2. Run `:IgneousTOC` and choose the second **Notes** heading. The line
    numbers distinguish the two entries.
-3. Run `:IgneousRefresh .` to index the ten notes. Move onto `[[Bridge]]`
+3. Run `:IgneousRefresh .` to index the ten notes. Move onto the `Bridge` link
    near the top of the file and run `:IgneousFollowLink`.
 4. Run `:IgneousPick backlinks` to find references to the bridge. Compare
    with `:IgneousPick related` to see the evidence for each suggestion.
@@ -96,10 +96,23 @@ nvim Methods/Counting.md
 
 ## Rendering
 
-**Normal mode** adds highlights to headings, emphasis, lists, quotes, rules,
-links and code. Heading backgrounds use your theme’s `CursorLine` group.
-Igneous keeps the Markdown punctuation visible. It does not change your
-conceal settings or rewrite the buffer.
+**Normal mode** opens a reading view by default. Igneous uses the Markdown
+syntax trees to hide formatting marks while leaving the file untouched.
+Terminal Neovim uses a fixed text size, so headings have a level label and
+your theme’s `CursorLine` background.
+
+| Markdown source | Reading view |
+| --- | --- |
+| `## Results` | **H2 Results** |
+| `***test***`, `**bold**`, `_italic_` | ***test***, **bold**, *italic* |
+| `~~old~~`, `<u>review</u>` | ~~old~~ and underlined review |
+| `[Counts](counts.md)`, `[[Bridge]]` | Counts and Bridge as link labels |
+| `$\alpha + x^2 \leq \infty$` | α + x² ≤ ∞ with `render_math = true` |
+
+Igneous temporarily enables conceal in the Markdown window, including the
+cursor line. This can also reveal the effects of other plugins’ conceal rules.
+Set `reading_view = false` to keep Igneous highlights without hiding syntax
+or changing window options. Press `i` or `v` to inspect a link destination.
 
 **Insert and Visual modes** remove Igneous decorations. Neovim and other
 plugins can keep their syntax colors. Compare the same table with the image
@@ -114,7 +127,7 @@ second `setup()` call resets omitted options to their defaults.
 | Option | Effect in Normal mode |
 | --- | --- |
 | `render_tables` | Align pipe tables using display spaces and the delimiter row. |
-| `render_math` | Preview simple TeX symbols such as `$\alpha \times \beta$` at the end of the line. Complex expressions stay as TeX. |
+| `render_math` | Show supported TeX in place, including Greek letters, operators, simple scripts, bars and single-character fractions. Unsupported expressions stay as TeX. |
 | `render_code` | Highlight fenced languages with installed parsers and queries. An active native Tree-sitter highlighter keeps control. |
 
 For heading folds, use these settings in a Markdown window or your Markdown
@@ -282,7 +295,7 @@ because updates apply one file at a time.
 
 | Symptom | Check |
 | --- | --- |
-| Normal and Insert look alike | Try a heading away from the cursor and toggle twice with `:IgneousToggle`. Check `:highlight CursorLine` for contrast. Plain paragraphs may look identical. |
+| Normal and Insert look alike | Try `## Results` and toggle twice with `:IgneousToggle`. Check that `reading_view` is enabled. Plain paragraphs may look identical. |
 | No decorations | Run `:setlocal filetype? buftype?` in the note. Defaults require `markdown` and an empty buffer type. Check `:checkhealth igneous` for parser errors. Buffers over 2,000 lines or 64 KiB stay in source view. |
 | A table stays uneven | Enable `render_tables`, check the delimiter row and remove tabs. Tables over 32 columns or 240 display cells are skipped. |
 | Search returns the wrong notes | Check `:pwd` and `IGNEOUS_CONFIG`, save the file, then run `:IgneousRefresh` from your notes directory. |

@@ -9,7 +9,46 @@ local function native_code(current, buf)
   return current.options and current.options.render_code and vim.b[buf].ts_highlight == true or false
 end
 
+-- Conceal is a window-local switch for buffer decorations. Only restore
+-- values we still own, leaving subsequent user and plugin changes alone.
+local function restore(current, win)
+  local saved = current.windows[win]
+  current.windows[win] = nil
+  if saved and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == saved.buf then
+    local wo = vim.wo[win]
+    if wo.conceallevel == saved.level then
+      api.nvim_set_option_value("conceallevel", saved.original_level, { win = win, scope = "local" })
+    end
+    if wo.concealcursor == saved.cursor then
+      api.nvim_set_option_value("concealcursor", saved.original_cursor, { win = win, scope = "local" })
+    end
+  end
+end
+
+local function reading_window(current, win, buf)
+  if current.windows[win] and current.windows[win].buf == buf then
+    return
+  end
+  local wo = vim.wo[win]
+  local level, cursor = wo.conceallevel, wo.concealcursor
+  local saved = {
+    buf = buf,
+    original_level = level,
+    original_cursor = cursor,
+    level = math.max(2, level),
+    cursor = cursor:find("n") and cursor or cursor .. "n",
+  }
+  current.windows[win] = saved
+  api.nvim_set_option_value("conceallevel", saved.level, { win = win, scope = "local" })
+  api.nvim_set_option_value("concealcursor", saved.cursor, { win = win, scope = "local" })
+end
+
 local function clear(current, buf)
+  for win, saved in pairs(current.windows) do
+    if saved.buf == buf then
+      restore(current, win)
+    end
+  end
   if current.painted[buf] == nil then
     return
   end
@@ -48,14 +87,25 @@ local function refresh(current)
       local painted = current.painted[buf]
       if not painted or painted.tick ~= tick or painted.native ~= native then
         current.painted[buf] = { tick = tick, native = native }
-        local ok, err = pcall(current.render.paint, buf, current.options)
-        if not ok then
+        local ok, reading = pcall(current.render.paint, buf, current.options)
+        if ok then
+          current.painted[buf].reading = reading
+        else
           clear(current, buf)
           if current.on_error then
-            current.on_error(err)
+            current.on_error(reading)
           end
         end
       end
+    end
+  end
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    local buf = api.nvim_win_get_buf(win)
+    local painted = current.painted[buf]
+    if painted and painted.reading then
+      reading_window(current, win, buf)
+    else
+      restore(current, win)
     end
   end
 end
@@ -75,6 +125,7 @@ end
 
 local function start(on_error, options)
   local current = {
+    windows = {},
     attached = {},
     painted = {},
     pending = false,
@@ -103,6 +154,34 @@ local function start(on_error, options)
       return false
     end,
   })
+  watch({ "BufLeave", "BufWinLeave", "TabLeave" }, {
+    callback = function(event)
+      for win, saved in pairs(current.windows) do
+        if event.event == "TabLeave" or saved.buf == event.buf then
+          restore(current, win)
+        end
+      end
+      queue_refresh(current)
+    end,
+  })
+  watch({ "WinLeave", "WinNew" }, {
+    callback = function()
+      -- A split inherits its parent's temporary window-local options.
+      local parent = current.windows[api.nvim_get_current_win()]
+      if parent then
+        for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+          if not current.windows[win] and api.nvim_win_get_buf(win) == parent.buf then
+            current.windows[win] = parent
+          end
+        end
+      end
+    end,
+  })
+  watch("WinClosed", {
+    callback = function(event)
+      current.windows[tonumber(event.match)] = nil
+    end,
+  })
   watch("ModeChanged", {
     callback = function()
       -- Mode is editor-wide and extmarks apply to every view of a buffer.
@@ -114,7 +193,7 @@ local function start(on_error, options)
       end
     end,
   })
-  watch({ "BufEnter", "BufWinEnter", "BufWinLeave", "WinNew", "WinClosed", "TabEnter" }, {
+  watch({ "BufEnter", "BufWinEnter", "WinNew", "WinClosed", "TabEnter" }, {
     callback = function()
       queue_refresh(current)
     end,

@@ -34,7 +34,8 @@ local function text()
 end
 
 local function setup()
-  require("igneous").setup()
+  -- This fixture checks literal source columns and existing conceal decorations.
+  require("igneous").setup({ reading_view = false })
 end
 
 function fixture.add_same_cell_decorations()
@@ -397,6 +398,94 @@ local function run(path, order, ui, baseline_cells, foreign_markers)
       if coexistence then
         equal(foreign_markers or marker_cells, call("same_cell_decorations"), "same-cell decorations after teardown")
       end
+    end
+    if ui and order == "stock" then
+      local raw = {
+        "### ***Heading***",
+        "",
+        "***test*** _it_ __bold__ ~~gone~~ <u>under</u>",
+        "",
+        [[A $\alpha + \beta$ and $\infty$.]],
+        "",
+        "`**literal**`",
+        "",
+        [[Unknown $\unavailable{x}$]],
+        "",
+        "[[Bridge]] and [title](note.md)",
+        "",
+        "| Item | Value |",
+        "| ---- | ----- |",
+        [[| **longest** | $\alpha$ |]],
+        "| short | plain |",
+      }
+      eval(
+        [[
+        vim.cmd.only()
+        vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
+        vim.api.nvim_win_set_cursor(0, {1, 0})
+        vim.wo.conceallevel = 0
+        vim.wo.concealcursor = "c"
+        vim.treesitter.start()
+        require("igneous").setup({render_math=true,render_tables=true})
+      ]],
+        raw
+      )
+      local function screen(line)
+        return eval(
+          [[
+          vim.cmd.redraw()
+          local row = vim.fn.screenpos(0, ..., 1).row
+          local cells = {}
+          for col = 1, 80 do cells[col] = vim.fn.screenstring(row, col) end
+          return vim.trim(table.concat(cells))
+        ]],
+          line
+        )
+      end
+      local function reading()
+        equal("H3 Heading", screen(1), "cursor line heading")
+        equal("test it bold gone under", screen(3), "nested styles and underline")
+        equal("A α + β and ∞.", screen(5), "math in place")
+        equal("**literal**", screen(7), "literal code contents")
+        equal(raw[9], screen(9), "unsupported math remains readable")
+        equal("Bridge and title", screen(11), "readable link labels")
+        equal("| longest | α     |", screen(15), "table measures the visible cell")
+        equal("| short   | plain |", screen(16), "table preserves alignment")
+      end
+      reading()
+      for _, mode in ipairs({ "i", "v", "V" }) do
+        input(mode, mode)
+        for _, line in ipairs({ 1, 3, 5, 7 }) do
+          equal(raw[line], screen(line), "editing source in " .. mode)
+        end
+        input("<Esc>", "n")
+        reading()
+      end
+      eval("vim.cmd.vsplit()")
+      eval("vim.cmd.IgneousToggle()")
+      equal(
+        { { 0, "c" }, { 0, "c" } },
+        eval([[
+        local result = {}
+        for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+          result[#result+1] = {vim.wo[win].conceallevel, vim.wo[win].concealcursor}
+        end
+        return result
+      ]]),
+        "split options restored"
+      )
+      eval("vim.cmd.only(); vim.cmd.IgneousToggle()")
+      reading()
+      eval("vim.treesitter.stop(); vim.cmd.IgneousToggle(); vim.cmd.IgneousToggle()")
+      reading()
+      eval("vim.cmd.enew({bang=true})")
+      equal(0, eval("return vim.wo.conceallevel"), "plain buffer does not inherit reading view")
+      eval("vim.cmd.buffer('#')")
+      reading()
+      eval("vim.wo.conceallevel = 1; require('igneous').setup({reading_view=false})")
+      equal(1, eval("return vim.wo.conceallevel"), "retain a later window option change")
+      equal(raw[1], screen(1), "highlight-only option")
+      equal(raw, eval("return vim.api.nvim_buf_get_lines(0,0,-1,false)"), "reading never edits source")
     end
     return { normal_cells, marker_cells }
   end, debug.traceback)

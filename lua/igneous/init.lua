@@ -4,6 +4,7 @@ local M = {}
 local defaults = {
   enabled = true,
   filetypes = { "markdown" },
+  reading_view = true,
   render_math = false,
   render_tables = false,
   render_code = false,
@@ -81,7 +82,7 @@ local function validate(opts)
   if type(options.enabled) ~= "boolean" then
     error("igneous.setup: enabled must be a boolean", 3)
   end
-  for _, key in ipairs({ "render_math", "render_tables", "render_code" }) do
+  for _, key in ipairs({ "reading_view", "render_math", "render_tables", "render_code" }) do
     if type(options[key]) ~= "boolean" then
       error("igneous.setup: " .. key .. " must be a boolean", 3)
     end
@@ -1050,7 +1051,8 @@ function M.setup(opts)
     presentation
     and previous
     and (
-      previous.render_math ~= options.render_math
+      previous.reading_view ~= options.reading_view
+      or previous.render_math ~= options.render_math
       or previous.render_tables ~= options.render_tables
       or previous.render_code ~= options.render_code
     )

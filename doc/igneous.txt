@@ -15,9 +15,17 @@ presentation loads when an eligible buffer is encountered. Eligibility
 requires an ordinary buffer (empty 'buftype') with a configured 'filetype'.
 There are no default mappings. Rendering works without a backend.
 
-In Normal mode, headings use the theme's CursorLine highlight across the
-line. Insert and Visual modes remove Igneous decorations. Neovim's syntax
-colors can remain visible in every mode. Markdown punctuation stays in place.
+Normal mode uses a reading view by default. Headings show H1 through H6
+with the theme's CursorLine background. Emphasis, strike, inline code and
+link labels hide their delimiters. Single-line <u>...</u> pairs underline
+the enclosed text. Insert and Visual modes restore the source display.
+Neovim's own syntax colors can remain visible in every mode.
+
+`reading_view` temporarily raises local 'conceallevel' to at least 2 and
+adds n to 'concealcursor'. This also activates native and third-party
+conceal rules. The plugin restores its changes when you leave Normal mode,
+toggle the buffer off or detach. Set `reading_view = false` for highlights
+alone with no Igneous conceal or inline math replacements.
 
 Igneous styles list and quote markers in place, leaving those cells available
 to native conceal and to another plugin's virtual text.
@@ -31,6 +39,7 @@ Configuration is optional. To apply the defaults explicitly: >lua
     require("igneous").setup({
       enabled = true,
       filetypes = { "markdown" },
+      reading_view = true,
       render_math = false,
       render_tables = false,
       render_code = false,
@@ -58,13 +67,12 @@ Invalid options raise an error before changing the active configuration.
 Math, tables, and code colors are display-only additions in Normal mode. :IgneousToggle
 hides them along with other Igneous decorations in that buffer.
 
-With `render_math = true`, Tree-sitter recognizes `$...$` and `$$...$$`
-(including multiline display math). Igneous accents the TeX and previews a
-small set of symbols such as `\alpha`, `\times`, and `\infty` at the end of
-the line. Unrecognized commands, grouped expressions, and expressions with
-interleaved Markdown container prefixes (such as multiline block quotes)
-remain as readable TeX. The preview needs no LaTeX installation; it does
-not interpret TeX.
+With `render_math = true`, the reading view displays Unicode in place of
+supported $...$ and $$...$$ expressions. For example, `$\alpha + x^2$`
+reads as α + x². Simple \bar{d} and \frac{1}{n} render as d̄ and (1/n).
+Multiline displays keep their source rows, including blank delimiter
+lines. Unknown commands, unsupported scripts, expressions over 256 body
+bytes and discontinuous ranges retain their source. No TeX is executed.
 
 With `render_tables = true`, Igneous pads Markdown pipe tables with display
 spaces, honoring delimiter alignment markers and Unicode screen widths.

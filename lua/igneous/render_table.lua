@@ -13,7 +13,7 @@ local function padding(buf, namespace, row, col, width)
   end
 end
 
-local function read_row(node, line, columns)
+local function read_row(node, line, columns, widths)
   local row, start_col, _, end_col = node:range()
   local cells, start = {}, start_col
   -- Only parser-recognized pipes are separators. Escaped pipes remain cell text.
@@ -39,6 +39,11 @@ local function read_row(node, line, columns)
     end
     local leading, text, trailing = line:sub(start + 1, boundary):match("^( *)(.-)( *)$")
     local width = display_width(text)
+    if widths and widths[row] then
+      for col = start, boundary - 1 do
+        width = width + (widths[row][col] or 0)
+      end
+    end
     cells[i] = {
       left_col = start + #leading,
       right_col = boundary - #trailing,
@@ -58,7 +63,7 @@ end
 ---Align existing cells with inline space extmarks; avoid hiding source or
 ---inventing cells in short rows. Leave extra cells outside delimiter columns.
 ---Return the number of cell slots consumed from the buffer's budget.
-function M.paint(buf, namespace, node, lines, remaining)
+function M.paint(buf, namespace, node, lines, remaining, widths)
   local delimiter
   for child in node:iter_children() do
     if child:type() == "pipe_table_delimiter_row" then
@@ -103,7 +108,7 @@ function M.paint(buf, namespace, node, lines, remaining)
       if row ~= end_row or #line > max_width * 4 or line:find("%c") then
         return 0
       end
-      local parsed = read_row(child, line, columns)
+      local parsed = read_row(child, line, columns, widths)
       prefix = math.max(prefix, parsed.prefix)
       rows[#rows + 1] = parsed
     end

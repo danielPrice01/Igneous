@@ -14,7 +14,7 @@ local lines = {
   "",
   [[`$\alpha$`, \$5 and $10.]],
   "",
-  [[Unknown: $\frac{1}{2}$.]],
+  [[Unknown: $\unknown{1}{2}$.]],
   "",
   [[Malformed: $\alpha{$ and unclosed $\beta]],
   "",
@@ -27,6 +27,12 @@ local lines = {
   "> $$",
   "",
   [[> Single line $\beta + y$.]],
+  "",
+  [[Example: $\bar{d} = \frac{1}{n} \sum_{i=1}^{n} (F_i - N_i)$ and $x^2$.]],
+  "",
+  [[Unsupported: $\alpha + \unknown$ and $x^{not possible}$.]],
+  "",
+  [[$\frac{a}{b}^2$]],
 }
 api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 vim.bo[buf].modified = false
@@ -37,7 +43,7 @@ local function marks()
   local ns = api.nvim_get_namespaces()["igneous.render"]
   for _, mark in ipairs(ns and api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true }) or {}) do
     local details = mark[4]
-    if details.hl_group == "@markup.math" or details.virt_text then
+    if details.hl_group == "@markup.math" or (details.virt_text and details.virt_text[1][2] == "@markup.math") then
       result[#result + 1] = mark
     end
   end
@@ -78,20 +84,24 @@ rawset(vim.treesitter.language, "add", add)
 local text, styled = {}, {}
 for _, mark in ipairs(marks()) do
   local details = mark[4]
-  assert(not details.conceal, "math must not conceal source")
   if details.virt_text then
-    assert(details.virt_text_pos == "eol")
+    assert(details.virt_text_pos == "inline", "math must display at its original location")
     text[mark[2] + 1] = (text[mark[2] + 1] or "") .. details.virt_text[1][1]
   else
     styled[mark[2] + 1] = true
   end
 end
 assert(text[1] and text[1]:find("α + x", 1, true) and text[1]:find("× y", 1, true), vim.inspect(text))
-assert(text[5] and text[5]:find("β ≤ ∞", 1, true), "multiline block preview goes on its closing line")
+assert(text[4] == "β ≤ ∞", "display math replaces the body on the original line")
 assert(styled[9] and not text[9], "unsupported expressions retain readable TeX")
 assert(not text[11] and not text[7] and not text[14], "malformed/escaped/code examples should not get previews")
 assert(styled[17] and not text[19], "quoted display math must not preview excluded quote prefixes")
 assert(text[21] and text[21]:find("β + y", 1, true), "contiguous quoted math can still display a preview")
+
+assert(text[23] == "d̄ = (1/n) ∑ᵢ₌₁ⁿ (Fᵢ - Nᵢ)x²", vim.inspect(text))
+assert(not text[25], "unsupported symbols and scripts stay in source form")
+
+assert(text[27] == "(a/b)²", "scripts must apply to the entire fraction")
 
 local observed = {}
 local watcher = api.nvim_create_autocmd("ModeChanged", {

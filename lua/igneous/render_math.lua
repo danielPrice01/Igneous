@@ -1,7 +1,29 @@
 local M = {}
 
--- A small text preview for common symbols. This is not a TeX interpreter.
+-- Display common symbols without running a TeX interpreter.
 local symbols = {
+  eta = "η",
+  zeta = "ζ",
+  iota = "ι",
+  kappa = "κ",
+  nu = "ν",
+  xi = "ξ",
+  tau = "τ",
+  upsilon = "υ",
+  chi = "χ",
+  psi = "ψ",
+  Theta = "Θ",
+  Lambda = "Λ",
+  Xi = "Ξ",
+  Pi = "Π",
+  Phi = "Φ",
+  Psi = "Ψ",
+  Upsilon = "Υ",
+  nabla = "∇",
+  forall = "∀",
+  exists = "∃",
+  rightarrow = "→",
+  leftarrow = "←",
   alpha = "α",
   beta = "β",
   gamma = "γ",
@@ -53,9 +75,46 @@ local function in_one_range(ranges, first_byte, last_byte)
   return false
 end
 
----Add a text preview when the recognized expression can be displayed without
----guessing its meaning. Return true to accent the raw TeX in either case.
-function M.paint(buf, namespace, node, source, ranges)
+local function script_map(keys, glyphs)
+  local map = {}
+  for i, glyph in ipairs(vim.fn.split(glyphs, [[\zs]])) do
+    map[keys:sub(i, i)] = glyph
+  end
+  return map
+end
+
+local scripts = {
+  ["^"] = script_map("0123456789+-=()in", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁱⁿ"),
+  ["_"] = script_map(
+    "0123456789+-=()aehijklmnoprstuvx",
+    "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"
+  ),
+}
+
+local function script(marker, value)
+  local map = scripts[marker]
+  for i = 1, #value do
+    if not map[value:sub(i, i)] then
+      return nil
+    end
+  end
+  return (value:gsub(".", map))
+end
+
+-- Require a complete, bounded translation before hiding any source.
+local function translate(body)
+  if #body > 256 or body:find("[$#%%]") then
+    return
+  end
+  local text = body:gsub("\\bar{([a-zA-Z])}", "%1̄"):gsub("\\frac{(%w)}{(%w)}", "(%1/%2)")
+  text = text:gsub("\\([A-Za-z]+)", symbols)
+  text = text:gsub("([_^]){([^{}\n]+)}", script):gsub("([_^])(%w)", script)
+  if not text:find("[\\{}_^]") and not text:gsub("\n", ""):find("%c") then
+    return text
+  end
+end
+
+function M.paint(node, source, ranges, replace)
   local open, close = node:named_child(0), node:named_child(1)
   if not open or not close or node:has_error() then
     return false
@@ -64,8 +123,8 @@ function M.paint(buf, namespace, node, source, ranges)
   if (delimiter ~= "$" and delimiter ~= "$$") or vim.treesitter.get_node_text(close, source) ~= delimiter then
     return false
   end
-  local _, _, start_byte = node:start()
-  local end_row, end_col, end_byte = node:end_()
+  local row, col, start_byte = node:start()
+  local _, _, end_byte = node:end_()
   if not in_one_range(ranges, start_byte, end_byte) then
     return true
   end
@@ -78,17 +137,15 @@ function M.paint(buf, namespace, node, source, ranges)
     return false
   end
 
-  -- Formatting commands, grouped constructs, ambiguous currency spans and
-  -- long expressions stay as editable, highlighted TeX.
-  if #body <= 256 and not body:find("[{}$]") then
-    local preview, count = vim.trim(body):gsub("%s+", " "):gsub("\\([A-Za-z]+)", symbols)
-    if count > 0 and not preview:find("[\\%c]") then
-      vim.api.nvim_buf_set_extmark(buf, namespace, end_row, end_col, {
-        virt_text = { { "  → " .. preview, "@markup.math" } },
-        virt_text_pos = "eol",
-        virt_text_hide = true,
-        priority = 90,
-      })
+  local text = replace and translate(body)
+  if text then
+    local translated = vim.split(text, "\n", { plain = true })
+    for i, line in ipairs(vim.split(expression, "\n", { plain = true })) do
+      if #line > 0 then
+        local value = translated[i]
+        replace(row, col, col + #line, value ~= "" and value or nil, "@markup.math")
+      end
+      row, col = row + 1, 0
     end
   end
   return true
